@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Nightly operations for Boards and the apps next to it on this server. In order:
-#   1. back up each app's data (that has any) to ~/<app>-backups (deploy/backup.sh in each repository)
+#   1. back up each app's data (that has any) to ~/<app>-backups
+#      (deploy/backup.sh in each repository)
 #   2. copy the new archives to a Cloud Storage bucket (BACKUP_BUCKET), off this disk
 #   3. update each app to its latest main, but only when it changed (once a week also refresh
 #      base images); a new version that doesn't come up healthy is rolled back
@@ -20,7 +21,8 @@
 # Everything runs one step at a time, niced, with nothing in the background: the e2-micro has
 # 1 GB of memory and a fraction of a CPU, and the apps keep serving while this runs.
 set -uo pipefail
-export GIT_TERMINAL_PROMPT=0 # nobody is there to type a password: a git that needs one fails instead
+# Nobody is there to type a password: a git that needs one fails instead.
+export GIT_TERMINAL_PROMPT=0
 
 CONFIG="${NUNNER_OPS_CONFIG:-$HOME/.config/nunner-ops.env}"
 STATE="${NUNNER_OPS_STATE:-$HOME/.local/state/nunner-ops}"

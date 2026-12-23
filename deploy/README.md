@@ -193,8 +193,8 @@ its `.env`, and start it with `deploy/with-boards.yml` so it joins this server's
 Until then `binder.<your DOMAIN>` answers 502.
 
 It also serves [BC roads](https://github.com/jnunner77/bc-roads), road status and cameras for
-Highway 1 from Horseshoe Bay to Hope, the Coquihalla (Highway 5), the Okanagan Connector
-(Highway 97C) and Highway 97 into Kelowna, at `roads.<your DOMAIN>`. It is public and read-only, with no
+Highway 1 from Horseshoe Bay to Hope, the Coquihalla (Highway 5), the Okanagan Connector (Highway
+97C) and Highway 97 into Kelowna, at `roads.<your DOMAIN>`. It is public and read-only, with no
 sign-in, stored data or settings, so there is nothing to configure or back up. To run it, clone it
 next to this checkout and, in its folder, run:
 

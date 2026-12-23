@@ -4,15 +4,15 @@ Once this is set up, the server looks after itself. Every night at 02:30 (Vancou
 `nunner-ops` job (`deploy/ops/nightly.sh`):
 
 1. **Backs up** Boards and the binder to `~/boards-backups` and `~/binder-backups` (newest 14 kept),
-   readable only by you: the archives hold password hashes and secrets. BC roads keeps no data, so it
-   isn't backed up.
+   readable only by you: the archives hold password hashes and secrets. BC roads keeps no data, so
+   it isn't backed up.
 2. **Copies both archives to Cloud Storage**, off the VM's disk. The bucket deletes copies after
    35 days. The VM can add copies but can't delete them, so a compromised server can't wipe its backups.
-3. **Updates each app** (Boards, the binder and BC roads, whichever are on the server) when `main` has changed on GitHub. A new version that doesn't come up
-   healthy is **rolled back** automatically. On Sundays it also rebuilds on fresh base images
-   (security fixes in Node and Debian). Between nightly runs, **`nunner-watch`** checks `main`
-   every 5 minutes, so a merged pull request goes live within about 15 minutes
-   ([Watching main](#watching-main)).
+3. **Updates each app** (Boards, the binder and BC roads, whichever are on the server) when `main`
+   has changed on GitHub. A new version that doesn't come up healthy is **rolled back**
+   automatically. On Sundays it also rebuilds on fresh base images (security fixes in Node and
+   Debian). Between nightly runs, **`nunner-watch`** checks `main` every 5 minutes, so a merged pull
+   request goes live within about 15 minutes ([Watching main](#watching-main)).
 4. **Cleans up** old Docker images and build cache, so the 30 GB disk doesn't fill.
 5. **Checks** every site over HTTPS, their certificates, disk, swap, and the binder's own
    Overview checks, including cards that need a match.
@@ -224,7 +224,8 @@ Every 5 minutes the `nunner-watch` timer runs `deploy/ops/nightly.sh --watch`:
 - A commit that didn't build or was rolled back **isn't tried again every 5 minutes**. The next
   merge to `main` is tried straight away, and the nightly run retries it once a night.
   To retry it now (say, after fixing the checkout on the VM):
-  `rm ~/.local/state/nunner-ops/failed-binder && sudo systemctl start nunner-watch` (or `failed-boards`, `failed-roads`).
+  `rm ~/.local/state/nunner-ops/failed-binder && sudo systemctl start nunner-watch` (or
+  `failed-boards`, `failed-roads`).
 - It never overlaps the nightly run. If an update is building at 02:30, the nightly run waits for it.
 - A failed or rolled-back update sets the **`nunner-updates`** check down, and healthchecks.io emails
   you. It stays down until that app is live on its latest `main` again. A site left down (the
