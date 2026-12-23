@@ -185,12 +185,24 @@ docker compose start app
 
 The Caddyfile also serves the [Pokémon Binder Ledger](https://github.com/jnunner77/pokemon-card-organizer)
 at `binder.<your DOMAIN>` (for example `binder.yourteam.duckdns.org`; DuckDNS answers for any
-name under yours, so there is nothing to set up there). Both sites get the same protections
+name under yours, so there is nothing to set up there). Every site gets the same protections
 from the `(protect)` snippet at the top of the Caddyfile. The binder is a separate app with
 its own repository, password and data; Boards is unaffected whether or not it runs. To run it,
 follow that repository's `deploy/README.md`: clone it next to this checkout, set its password in
 its `.env`, and start it with `deploy/with-boards.yml` so it joins this server's Docker network.
 Until then `binder.<your DOMAIN>` answers 502.
+
+It also serves [Coquihalla and Connector](https://github.com/jnunner77/bc-roads), road status and
+cameras for Highways 5 and 97C, at `roads.<your DOMAIN>`. It is public and read-only, with no
+sign-in, stored data or settings, so there is nothing to configure or back up. To run it, clone it
+next to this checkout and, in its folder, run:
+
+```bash
+docker compose -f docker-compose.yml -f deploy/with-boards.yml up -d --build
+```
+
+Until then `roads.<your DOMAIN>` answers 502. `deploy/ops` doesn't update or check this app: to
+upgrade it, `git pull` in its folder and run the same command again.
 
 To host another app the same way, start it on this Docker network and add a site block:
 
@@ -201,7 +213,8 @@ myapp.{$DOMAIN} {
 }
 ```
 
-then `docker compose restart caddy`.
+then, in this checkout, `docker compose restart caddy`. Do the same after pulling a change to the
+Caddyfile: a reload isn't enough, because the container keeps the old file until it restarts.
 
 ## Security
 
