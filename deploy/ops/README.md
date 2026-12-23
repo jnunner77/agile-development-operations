@@ -193,7 +193,7 @@ with no **PROBLEMS** section. A **NEEDS YOU** section lists anything in the bind
 | `couldn't get Cloud Storage access from the VM's service account` | Step 2's second block didn't finish; run it again. |
 | `copying the backup to gs://… failed: … 403` | The permission line in step 2 didn't run; run `gcloud storage buckets add-iam-policy-binding …` again in Cloud Shell. |
 | `couldn't reach healthchecks.io` | Check the ping key in `~/.config/nunner-ops.env`. |
-| `couldn't fetch from GitHub; not updated` | If it says this every night, GitHub is asking for a password: see [Private repositories](#private-repositories). |
+| `couldn't fetch from GitHub; not updated` | Usually GitHub is asking for a password; it can also be that GitHub or the network was down that night. Run the check in [Private repositories](#private-repositories). |
 | `isn't a clean checkout of main` | Someone edited files on the VM. Run `cd <that folder> && git status`, then `git checkout -- .` to drop the edits (`.env` is safe; it isn't tracked). |
 | `memory: no swap` | Boards `deploy/README.md` step 3 (swap). |
 
