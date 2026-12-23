@@ -4,16 +4,17 @@ Once this is set up, the server looks after itself. Every night at 02:30 (Vancou
 `nunner-ops` job (`deploy/ops/nightly.sh`):
 
 1. **Backs up** Boards and the binder to `~/boards-backups` and `~/binder-backups` (newest 14 kept),
-   readable only by you: the archives hold password hashes and secrets.
+   readable only by you: the archives hold password hashes and secrets. BC roads keeps no data, so
+   it isn't backed up.
 2. **Copies both archives to Cloud Storage**, off the VM's disk. The bucket deletes copies after
    35 days. The VM can add copies but can't delete them, so a compromised server can't wipe its backups.
-3. **Updates both apps** when `main` has changed on GitHub. A new version that doesn't come up
-   healthy is **rolled back** automatically. On Sundays it also rebuilds on fresh base images
-   (security fixes in Node and Debian). Between nightly runs, **`nunner-watch`** checks `main`
-   every 5 minutes, so a merged pull request goes live within about 15 minutes
-   ([Watching main](#watching-main)).
+3. **Updates each app** (Boards, the binder and BC roads, whichever are on the server) when `main`
+   has changed on GitHub. A new version that doesn't come up healthy is **rolled back**
+   automatically. On Sundays it also rebuilds on fresh base images (security fixes in Node and
+   Debian). Between nightly runs, **`nunner-watch`** checks `main` every 5 minutes, so a merged pull
+   request goes live within about 15 minutes ([Watching main](#watching-main)).
 4. **Cleans up** old Docker images and build cache, so the 30 GB disk doesn't fill.
-5. **Checks** both sites over HTTPS, their certificates, disk, swap, and the binder's own
+5. **Checks** every site over HTTPS, their certificates, disk, swap, and the binder's own
    Overview checks, including cards that need a match.
 6. **Reports** to [healthchecks.io](https://healthchecks.io), which **emails you** only when
    something changes.
@@ -21,7 +22,7 @@ Once this is set up, the server looks after itself. Every night at 02:30 (Vancou
 Also set up:
 
 - **Debian security updates** install on their own (unattended-upgrades).
-- **Reboots** for kernel updates happen only at 04:15, and only when one is needed. Both apps
+- **Reboots** for kernel updates happen only at 04:15, and only when one is needed. The apps
   start again on their own before the binder's 05:00 price run.
 - The system journal is capped at 200 MB.
 
@@ -192,6 +193,7 @@ with no **PROBLEMS** section. A **NEEDS YOU** section lists anything in the bind
 | `couldn't get Cloud Storage access from the VM's service account` | Step 2's second block didn't finish; run it again. |
 | `copying the backup to gs://… failed: … 403` | The permission line in step 2 didn't run; run `gcloud storage buckets add-iam-policy-binding …` again in Cloud Shell. |
 | `couldn't reach healthchecks.io` | Check the ping key in `~/.config/nunner-ops.env`. |
+| `couldn't fetch from GitHub; not updated` | Usually git can't sign in to GitHub; it can also be that GitHub or the network was down that night. Run the check in [Private repositories](#private-repositories). |
 | `isn't a clean checkout of main` | Someone edited files on the VM. Run `cd <that folder> && git status`, then `git checkout -- .` to drop the edits (`.env` is safe; it isn't tracked). |
 | `memory: no swap` | Boards `deploy/README.md` step 3 (swap). |
 
@@ -222,7 +224,8 @@ Every 5 minutes the `nunner-watch` timer runs `deploy/ops/nightly.sh --watch`:
 - A commit that didn't build or was rolled back **isn't tried again every 5 minutes**. The next
   merge to `main` is tried straight away, and the nightly run retries it once a night.
   To retry it now (say, after fixing the checkout on the VM):
-  `rm ~/.local/state/nunner-ops/failed-binder && sudo systemctl start nunner-watch` (or `failed-boards`).
+  `rm ~/.local/state/nunner-ops/failed-binder && sudo systemctl start nunner-watch` (or
+  `failed-boards`, `failed-roads`).
 - It never overlaps the nightly run. If an update is building at 02:30, the nightly run waits for it.
 - A failed or rolled-back update sets the **`nunner-updates`** check down, and healthchecks.io emails
   you. It stays down until that app is live on its latest `main` again. A site left down (the
@@ -268,7 +271,7 @@ pull request that adds it is merged:
    and in the status `Active: inactive (dead)` with `status=0/SUCCESS`: it checked and found
    nothing new.
 
-4. **Try it with your next merge.** Merge any pull request in Boards or the binder, then on the VM:
+4. **Try it with your next merge.** Merge any pull request in any of the apps, then on the VM:
 
    ```bash
    journalctl -u nunner-watch -f
@@ -291,12 +294,56 @@ pull request that adds it is merged:
 | `WATCH_MAIN` | `on` | `off`: updates happen in the nightly run only. Run `deploy/ops/install.sh` after changing it. |
 | `WATCH_MINUTES` | `5` | How often to check, 1–30 minutes. Run `deploy/ops/install.sh` after changing it. |
 | `AUTO_UPDATE` | `on` | `off` stops all automatic updates, nightly and watched. |
+| `ROADS_DIR` | `~/bc-roads` | Where BC roads is cloned. Without that folder the job leaves it out. |
 
 Or set them while installing, e.g. `WATCH_MINUTES=2 deploy/ops/install.sh`.
 
 **Free tier:** a check sends a few KB to GitHub per app, well under 50 MB a month of the 1 GB
 outbound allowance at 5 minutes. A build happens only when `main` changed, the same builds the
 nightly run would do, just sooner.
+
+### Private repositories
+
+The job runs as you and can't type a password, so git must work without one in each app's folder.
+Check with:
+
+```bash
+GIT_TERMINAL_PROMPT=0 git -C ~/bc-roads ls-remote origin refs/heads/main
+```
+
+**Look for** one line: a long code, then `refs/heads/main`. If it asks whether to continue
+connecting, compare the fingerprint as in step 3 below before typing `yes`.
+
+**If not** (`could not read Username`, `Authentication failed`, `Repository not found`,
+`Permission denied (publickey)` or `Host key verification failed`), give the server a read-only
+**deploy key** for that one repository. It doesn't expire and gives access to nothing else. Public
+repositories (Boards and the binder) need none of this.
+
+1. On the VM, make the key and show its public half:
+
+   ```bash
+   mkdir -p -m 700 ~/.ssh
+   [ -e ~/.ssh/bc-roads ] || ssh-keygen -t ed25519 -f ~/.ssh/bc-roads -N "" -C "bc-roads deploy key"
+   cat ~/.ssh/bc-roads.pub
+   ```
+
+2. On GitHub 🌐, open **bc-roads → Settings → Deploy keys → Add deploy key**, paste the
+   `ssh-ed25519` line, and leave **Allow write access** unticked. The private half,
+   `~/.ssh/bc-roads`, stays on the server.
+3. On the VM, make that checkout use the key:
+
+   ```bash
+   git -C ~/bc-roads remote set-url origin git@github.com:jnunner77/bc-roads.git
+   git -C ~/bc-roads config core.sshCommand "ssh -i $HOME/.ssh/bc-roads -o IdentitiesOnly=yes"
+   git -C ~/bc-roads ls-remote origin refs/heads/main
+   ```
+
+   Run this once by hand: the first connection asks whether to trust GitHub, and the job can't
+   answer that. Check that it shows `SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU`
+   (GitHub's published Ed25519 fingerprint), then type `yes`.
+
+The watch stays quiet when GitHub doesn't answer. The nightly run reports it and `nunner-updates`
+goes down.
 
 ---
 

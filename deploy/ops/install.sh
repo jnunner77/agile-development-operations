@@ -5,7 +5,7 @@
 #   - nunner-watch.timer: every 5 minutes (WATCH_MINUTES), updates an app within minutes of a
 #     change to its main (nightly.sh --watch); WATCH_MAIN=off turns it off
 #   - nunner-reboot.timer: at 04:15, reboots only if security updates need it (before the
-#     binder's 05:00 price run; both apps start again on their own)
+#     binder's 05:00 price run; the apps start again on their own)
 #   - unattended-upgrades for Debian security updates, journald capped at 200 MB
 #   - removes the old crontab backup lines (the nightly job does them now)
 # Settings live in ~/.config/nunner-ops.env. Pass them the first time, e.g.
@@ -60,7 +60,7 @@ grep -q '^# nunner-ops' "$CONFIG" || cat >>"$CONFIG" <<'EOF'
 # WATCH_MAIN      on | off: also update an app within minutes of a change to its main
 # WATCH_MINUTES   how often to check main, 1-30 minutes (default 5; run install.sh after changing it)
 # REFRESH_WEEKDAY 1-7 (Monday-Sunday): also rebuild on fresh base images that day
-# BOARDS_DIR, BINDER_DIR, DOMAIN, KEEP_ARCHIVES, DISK_ALERT_PERCENT, OPS_TIME_ZONE
+# BOARDS_DIR, BINDER_DIR, ROADS_DIR, DOMAIN, KEEP_ARCHIVES, DISK_ALERT_PERCENT, OPS_TIME_ZONE
 EOF
 set_value BACKUP_BUCKET "${BACKUP_BUCKET:-}"
 set_value HC_PING_KEY "${HC_PING_KEY:-}"

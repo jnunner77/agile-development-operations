@@ -1,7 +1,7 @@
 {
   "extends": "../tsconfig.base.json",
   "compilerOptions": { "rootDir": ".", "outDir": "../.tsbuild/tests", "types": ["node"] },
-  "include": ["shared/**/*.ts", "domain/**/*.ts", "application/**/*.ts", "infrastructure/**/*.ts", "presentation/**/*.ts"],
+  "include": ["shared/**/*.ts", "domain/**/*.ts", "application/**/*.ts", "infrastructure/**/*.ts", "presentation/**/*.ts", "ops/**/*.ts"],
   "references": [
     { "path": "../src/shared" },
     { "path": "../src/domain" },

@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Nightly operations for Boards and the apps next to it on this server. In order:
-#   1. back up each app's data to ~/<app>-backups (deploy/backup.sh in each repository)
+#   1. back up each app's data (that has any) to ~/<app>-backups
+#      (deploy/backup.sh in each repository)
 #   2. copy the new archives to a Cloud Storage bucket (BACKUP_BUCKET), off this disk
 #   3. update each app to its latest main, but only when it changed (once a week also refresh
 #      base images); a new version that doesn't come up healthy is rolled back
 #   4. clean up old Docker images and build cache so the 30 GB disk doesn't fill
-#   5. check both sites over HTTPS, certificates, disk, swap and the binder's own checks
+#   5. check the sites over HTTPS, certificates, disk, swap and the binder's own checks
 #   6. report to healthchecks.io (HC_PING_KEY), which emails when something needs you
 # Installed by deploy/ops/install.sh as the nunner-ops timer. Run it by hand any time:
 #   sudo systemctl start nunner-ops        # or: deploy/ops/nightly.sh
@@ -18,8 +19,10 @@
 # retries it). Last report: ~/.local/state/nunner-ops/last-watch.txt; journalctl -u nunner-watch
 #
 # Everything runs one step at a time, niced, with nothing in the background: the e2-micro has
-# 1 GB of memory and a fraction of a CPU, and both apps keep serving while this runs.
+# 1 GB of memory and a fraction of a CPU, and the apps keep serving while this runs.
 set -uo pipefail
+# Nobody is there to type a password: a git that needs one fails instead.
+export GIT_TERMINAL_PROMPT=0
 
 CONFIG="${NUNNER_OPS_CONFIG:-$HOME/.config/nunner-ops.env}"
 STATE="${NUNNER_OPS_STATE:-$HOME/.local/state/nunner-ops}"
@@ -45,7 +48,11 @@ human() { numfmt --to=iec --suffix=B "$1" 2>/dev/null || echo "$1 bytes"; }
 apps() {
   echo "boards|$BOARDS_DIR|app|$DOMAIN"
   if [ -d "$BINDER_DIR/.git" ]; then echo "binder|$BINDER_DIR|binder|binder.$DOMAIN"; fi
+  if [ -d "$ROADS_DIR/.git" ]; then echo "roads|$ROADS_DIR|roads|roads.$DOMAIN"; fi
 }
+
+# BC roads keeps no data, so there is nothing to back up or copy off the server.
+has_data() { [ "$1" != roads ]; }
 
 container_state() { # dir service -> healthy | unhealthy | starting | running | missing
   local id
@@ -69,6 +76,7 @@ site_ok() { curl -fsS -m 20 -o /dev/null "https://$1/api/health"; }
 # ---- 1. backups ------------------------------------------------------------------------------
 backup_app() { # name dir
   local out file
+  has_data "$1" || return 0
   # Archives hold password hashes and secrets: make the ones already there owner-only first (best
   # effort, and whether or not tonight's backup works), then back up under umask 077, whatever
   # each app's script does. The umask is scoped to that subshell: git pulls and image builds
@@ -140,6 +148,10 @@ update_problem() { # name sha message
 update_app() { # name dir service host
   local name=$1 dir=$2 service=$3 host=$4 old new refresh=0 id image repo log
   cd "$dir" || return
+  # BC roads joins Boards' Docker network through a second compose file. Set for this function only,
+  # so every docker compose call below (the rollback's too) uses it and the other apps' don't: an
+  # empty COMPOSE_FILE is an error, and theirs may come from their own .env.
+  if [ "$name" = roads ]; then local -x COMPOSE_FILE=docker-compose.yml:deploy/with-boards.yml; fi
   if ! git fetch -q origin main 2>/dev/null; then
     # The watch tries again in a few minutes; the nightly run reports it.
     if [ "$WATCH" = 1 ]; then echo "$name: couldn't fetch from GitHub; trying again next time"
@@ -340,6 +352,7 @@ main() {
   [ -f "$CONFIG" ] && . "$CONFIG"
   BOARDS_DIR="${BOARDS_DIR:-$HOME/agile-development-operations}"
   BINDER_DIR="${BINDER_DIR:-$HOME/pokemon-card-organizer}"
+  ROADS_DIR="${ROADS_DIR:-$HOME/bc-roads}"
   DOMAIN="${DOMAIN:-$(env_value "$BOARDS_DIR/.env" DOMAIN)}"
   BACKUP_BUCKET="${BACKUP_BUCKET:-}"
   declare -gA NEWEST=()

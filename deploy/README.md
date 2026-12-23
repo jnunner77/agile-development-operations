@@ -134,7 +134,7 @@ content type `application/json`), and check the *ping* arrives under *Recent del
 ## Automatic operations
 
 Set up [`deploy/ops`](ops/README.md) once and the server looks after itself. Every night it:
-- backs up every app and copies the archives to a Cloud Storage bucket
+- backs up every app that keeps data and copies the archives to a Cloud Storage bucket
 - updates each app when `main` changed, rolling back a version that doesn't come up healthy
   (and between nights it checks `main` every 5 minutes, so a merge goes live within minutes)
 - cleans up old Docker images
@@ -192,8 +192,9 @@ follow that repository's `deploy/README.md`: clone it next to this checkout, set
 its `.env`, and start it with `deploy/with-boards.yml` so it joins this server's Docker network.
 Until then `binder.<your DOMAIN>` answers 502.
 
-It also serves [Coquihalla and Connector](https://github.com/jnunner77/bc-roads), road status and
-cameras for Highways 5 and 97C, at `roads.<your DOMAIN>`. It is public and read-only, with no
+It also serves [BC roads](https://github.com/jnunner77/bc-roads), road status and cameras for
+Highway 1 from Horseshoe Bay to Hope, the Coquihalla (Highway 5), the Okanagan Connector (Highway
+97C) and Highway 97 into Kelowna, at `roads.<your DOMAIN>`. It is public and read-only, with no
 sign-in, stored data or settings, so there is nothing to configure or back up. To run it, clone it
 next to this checkout and, in its folder, run:
 
@@ -201,8 +202,11 @@ next to this checkout and, in its folder, run:
 docker compose -f docker-compose.yml -f deploy/with-boards.yml up -d --build
 ```
 
-Until then `roads.<your DOMAIN>` answers 502. `deploy/ops` doesn't update or check this app: to
-upgrade it, `git pull` in its folder and run the same command again.
+Until then `roads.<your DOMAIN>` answers 502. [`deploy/ops`](ops/README.md) finds it at
+`~/bc-roads`, updates it within minutes of a merge to its `main` and checks it every night. The
+repository is private, so the server needs a read-only deploy key for it
+([how to check and set it up](ops/README.md#private-repositories)). To upgrade by hand, `git pull`
+in its folder and run the same command again.
 
 To host another app the same way, start it on this Docker network and add a site block:
 
