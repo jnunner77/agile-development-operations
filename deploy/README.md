@@ -205,8 +205,8 @@ docker compose -f docker-compose.yml -f deploy/with-boards.yml up -d --build
 Until then `roads.<your DOMAIN>` answers 502. [`deploy/ops`](ops/README.md) finds it at
 `~/bc-roads`, updates it within minutes of a merge to its `main` and checks it every night. The
 repository is private, so the server needs a read-only deploy key for it
-([how to check and set it up](ops/README.md#private-repositories)). To upgrade by hand, `git pull` in its folder
-and run the same command again.
+([how to check and set it up](ops/README.md#private-repositories)). To upgrade by hand, `git pull`
+in its folder and run the same command again.
 
 To host another app the same way, start it on this Docker network and add a site block:
 

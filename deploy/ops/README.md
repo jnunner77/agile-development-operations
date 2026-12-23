@@ -301,7 +301,7 @@ Or set them while installing, e.g. `WATCH_MINUTES=2 deploy/ops/install.sh`.
 outbound allowance at 5 minutes. A build happens only when `main` changed, the same builds the
 nightly run would do, just sooner.
 
-### Private repositories 🖥
+### Private repositories
 
 The job runs as you and can't type a password, so git must work without one in each app's folder.
 Check with:
@@ -310,7 +310,8 @@ Check with:
 GIT_TERMINAL_PROMPT=0 git -C ~/bc-roads ls-remote origin refs/heads/main
 ```
 
-**Look for** one line: a long code, then `refs/heads/main`.
+**Look for** one line: a long code, then `refs/heads/main`. If it asks whether to continue
+connecting, compare the fingerprint as in step 3 below before typing `yes`.
 
 **If not** (`could not read Username`, `Authentication failed`, `Repository not found`,
 `Permission denied (publickey)` or `Host key verification failed`), give the server a read-only
@@ -321,7 +322,7 @@ repositories (Boards and the binder) need none of this.
 
    ```bash
    mkdir -p -m 700 ~/.ssh
-   ssh-keygen -t ed25519 -f ~/.ssh/bc-roads -N "" -C "bc-roads deploy key"
+   [ -e ~/.ssh/bc-roads ] || ssh-keygen -t ed25519 -f ~/.ssh/bc-roads -N "" -C "bc-roads deploy key"
    cat ~/.ssh/bc-roads.pub
    ```
 
