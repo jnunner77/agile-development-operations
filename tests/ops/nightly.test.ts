@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -72,6 +73,20 @@ function server(apps: readonly string[]) {
     head: (app: string) => git(folder(app), 'rev-parse', 'HEAD'),
     unhealthy: (service: string) => { writeFileSync(join(stubs, `unhealthy-id-${service}`), ''); },
     run: (...args: string[]) => spawnSync('bash', [SCRIPT, ...args], { env, encoding: 'utf8' }).stdout,
+    // Runs the script on a terminal (util-linux `script`), where git would stop and wait for a
+    // password, without blocking this process, so that a server in the test can answer it.
+    runOnTerminal: (...args: string[]) => new Promise<string>((resolve, reject) => {
+      const child = spawn('script', ['-qec', ['bash', SCRIPT, ...args].map((word) => `'${word}'`).join(' '), '/dev/null'], { env });
+      let out = '';
+      child.stdout.on('data', (chunk) => { out += String(chunk); });
+      const deadline = setTimeout(() => {
+        child.kill('SIGKILL');
+        reject(new Error(`still running, waiting for input?\n${out}`));
+      }, 20_000);
+      child.on('error', reject);
+      child.on('close', () => { clearTimeout(deadline); resolve(out.replaceAll('\r', '')); });
+    }),
+    setOrigin: (app: string, url: string) => { git(folder(app), 'remote', 'set-url', 'origin', url); },
     docker: () => lines('docker.log'),
     curl: () => lines('curl.log'),
     failed: (name: string) => {
@@ -122,6 +137,31 @@ describe('deploy/ops/nightly.sh', { skip: process.platform !== 'linux' && 'needs
     assert.match(out, /- roads: up to date/);
     assert.match(out, /- roads: https:\/\/roads\.example\.test answers/);
     assert.doesNotMatch(out, /PROBLEM: roads|roads: backed up|roads: the nightly backup/);
+  });
+
+  it('does not wait for a password when GitHub asks for one', async () => {
+    const vm = server(['agile-development-operations', 'bc-roads']);
+    const old = vm.head('bc-roads');
+    vm.merge('bc-roads');
+    let asked = 0;
+    const github = createServer((_request, response) => {
+      asked += 1;
+      response.writeHead(401, { 'WWW-Authenticate': 'Basic realm="GitHub"' }).end();
+    });
+    await new Promise<void>((resolve) => { github.listen(0, '127.0.0.1', resolve); });
+    try {
+      const address = github.address();
+      assert.ok(address && typeof address === 'object');
+      vm.setOrigin('bc-roads', `http://127.0.0.1:${address.port}/bc-roads.git`);
+      assert.match(await vm.runOnTerminal(), /- roads: couldn't fetch from GitHub; not updated/);
+      assert.ok(asked > 0);
+      // The watch asks with git ls-remote first, and says nothing when that fails.
+      assert.equal(await vm.runOnTerminal('--watch'), '');
+      assert.equal(vm.head('bc-roads'), old);
+    } finally {
+      github.closeAllConnections();
+      github.close();
+    }
   });
 
   it('leaves BC roads out when it is not on the server', () => {
