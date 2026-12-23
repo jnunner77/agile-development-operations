@@ -193,7 +193,7 @@ with no **PROBLEMS** section. A **NEEDS YOU** section lists anything in the bind
 | `couldn't get Cloud Storage access from the VM's service account` | Step 2's second block didn't finish; run it again. |
 | `copying the backup to gs://… failed: … 403` | The permission line in step 2 didn't run; run `gcloud storage buckets add-iam-policy-binding …` again in Cloud Shell. |
 | `couldn't reach healthchecks.io` | Check the ping key in `~/.config/nunner-ops.env`. |
-| `couldn't fetch from GitHub; not updated` | Usually GitHub is asking for a password; it can also be that GitHub or the network was down that night. Run the check in [Private repositories](#private-repositories). |
+| `couldn't fetch from GitHub; not updated` | Usually git can't sign in to GitHub; it can also be that GitHub or the network was down that night. Run the check in [Private repositories](#private-repositories). |
 | `isn't a clean checkout of main` | Someone edited files on the VM. Run `cd <that folder> && git status`, then `git checkout -- .` to drop the edits (`.env` is safe; it isn't tracked). |
 | `memory: no swap` | Boards `deploy/README.md` step 3 (swap). |
 
@@ -312,18 +312,33 @@ GIT_TERMINAL_PROMPT=0 git -C ~/bc-roads ls-remote origin refs/heads/main
 
 **Look for** one line: a long code, then `refs/heads/main`.
 
-**If not** (`could not read Username`, `Authentication failed` or `Repository not found`):
+**If not** (`could not read Username`, `Authentication failed`, `Repository not found`,
+`Permission denied (publickey)` or `Host key verification failed`), give the server a read-only
+**deploy key** for that one repository. It doesn't expire and gives access to nothing else. Public
+repositories (Boards and the binder) need none of this.
 
-1. On GitHub, open **Settings → Developer settings → Personal access tokens → Fine-grained
-   tokens**. Open the token this server already uses, choose **Edit**, and add `bc-roads` under
-   **Repository access** with **Contents: Read-only**. Don't make a second token: git remembers one
-   per GitHub account, so a second one replaces the first and the other apps could stop updating.
-2. Run the check again.
-3. If it still fails, git hasn't saved the token. Run `git config --global credential.helper store`,
-   then `git -C ~/bc-roads fetch`. Enter your GitHub username, and paste the token as the password.
-   This keeps the token in `~/.git-credentials`, readable only by you. If you no longer have the
-   token's text, use **Regenerate token** on its page.
-4. Run the check for the other apps' folders too.
+1. On the VM, make the key and show its public half:
+
+   ```bash
+   mkdir -p -m 700 ~/.ssh
+   ssh-keygen -t ed25519 -f ~/.ssh/bc-roads -N "" -C "bc-roads deploy key"
+   cat ~/.ssh/bc-roads.pub
+   ```
+
+2. On GitHub 🌐, open **bc-roads → Settings → Deploy keys → Add deploy key**, paste the
+   `ssh-ed25519` line, and leave **Allow write access** unticked. The private half,
+   `~/.ssh/bc-roads`, stays on the server.
+3. On the VM, make that checkout use the key:
+
+   ```bash
+   git -C ~/bc-roads remote set-url origin git@github.com:jnunner77/bc-roads.git
+   git -C ~/bc-roads config core.sshCommand "ssh -i $HOME/.ssh/bc-roads -o IdentitiesOnly=yes"
+   git -C ~/bc-roads ls-remote origin refs/heads/main
+   ```
+
+   Run this once by hand: the first connection asks whether to trust GitHub, and the job can't
+   answer that. Check that it shows `SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU`
+   (GitHub's published Ed25519 fingerprint), then type `yes`.
 
 The watch stays quiet when GitHub doesn't answer. The nightly run reports it and `nunner-updates`
 goes down.
