@@ -192,10 +192,10 @@ follow that repository's `deploy/README.md`: clone it next to this checkout, set
 its `.env`, and start it with `deploy/with-boards.yml` so it joins this server's Docker network.
 Until then `binder.<your DOMAIN>` answers 502.
 
-It also serves [Coquihalla and Connector](https://github.com/jnunner77/coquihalla-connector), road
-status and cameras for Highways 5 and 97C, at `roads.<your DOMAIN>`. It is public and read-only,
-with no sign-in, stored data or settings, so there is nothing to configure or back up. To run it,
-clone it next to this checkout and, in its folder, run:
+It also serves [Coquihalla and Connector](https://github.com/jnunner77/bc-roads), road status and
+cameras for Highways 5 and 97C, at `roads.<your DOMAIN>`. It is public and read-only, with no
+sign-in, stored data or settings, so there is nothing to configure or back up. To run it, clone it
+next to this checkout and, in its folder, run:
 
 ```bash
 docker compose -f docker-compose.yml -f deploy/with-boards.yml up -d --build
