@@ -56,3 +56,12 @@ binder.{$DOMAIN} {
 	import protect
 	reverse_proxy binder:4100
 }
+
+# Road status and cameras for the Coquihalla and Highway 97C
+# (github.com/jnunner77/coquihalla-connector), run with its deploy/with-boards.yml so this
+# server's Docker network reaches it as roads:4200. Until it runs, this address answers 502;
+# Boards is unaffected. See "Hosting more apps" in deploy/README.md.
+roads.{$DOMAIN} {
+	import protect
+	reverse_proxy roads:4200
+}
