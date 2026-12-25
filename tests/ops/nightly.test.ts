@@ -44,7 +44,7 @@ case "$*" in *"/api/health") [ ! -f "$STUBS/site-down" ] || exit 22 ;; esac
   program(join(stubs, 'sleep'), '#!/bin/sh\n');
   const env = {
     PATH: `${stubs}:${process.env['PATH'] ?? ''}`, HOME: home, STUBS: stubs, DOMAIN: 'example.test',
-    MIN_FREE_MB: '0', REFRESH_WEEKDAY: '0',
+    MIN_FREE_MB: '0', REFRESH_WEEKDAY: '0', HC_PING_KEY: 'test-key',
     GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null',
     GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.test',
     GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.test',
@@ -83,6 +83,12 @@ case "$*" in *"/api/health") [ ! -f "$STUBS/site-down" ] || exit 22 ;; esac
   return {
     merge,
     change,
+    source,
+    // The healthchecks.io pings so far, as the check's name, with /fail when it reports down.
+    pings: () => lines('curl.log').flatMap((line) => {
+      const ping = /hc-ping\.com\/test-key\/(.*)\?create=1/.exec(line);
+      return ping ? [ping[1]] : [];
+    }),
     head: (app: string) => git(folder(app), 'rev-parse', 'HEAD'),
     unhealthy: (service: string) => { writeFileSync(join(stubs, `unhealthy-id-${service}`), ''); },
     run: (...args: string[]) => spawnSync('bash', [SCRIPT, ...args], { env, encoding: 'utf8' }).stdout,
@@ -102,6 +108,7 @@ case "$*" in *"/api/health") [ ! -f "$STUBS/site-down" ] || exit 22 ;; esac
     setOrigin: (app: string, url: string) => { git(folder(app), 'remote', 'set-url', 'origin', url); },
     docker: () => lines('docker.log'),
     curl: () => lines('curl.log'),
+    lastWatch: () => readFileSync(join(home, '.local/state/nunner-ops/last-watch.txt'), 'utf8'),
     failed: (name: string) => {
       const path = join(home, '.local/state/nunner-ops', `failed-${name}`);
       return existsSync(path) ? readFileSync(path, 'utf8').trim() : '';
@@ -168,9 +175,90 @@ describe('deploy/ops/nightly.sh', { skip: process.platform !== 'linux' && 'needs
       vm.setOrigin('bc-roads', `http://127.0.0.1:${address.port}/bc-roads.git`);
       assert.match(await vm.runOnTerminal(), /- roads: couldn't fetch from GitHub; not updated/);
       assert.ok(asked > 0);
-      // The watch asks with git ls-remote first, and says nothing when that fails.
+      // The watch asks with git ls-remote first, and says nothing the first time that fails.
       assert.equal(await vm.runOnTerminal('--watch'), '');
       assert.equal(vm.head('bc-roads'), old);
+    } finally {
+      github.closeAllConnections();
+      github.close();
+    }
+  });
+
+  const NOWHERE = '/nowhere/bc-roads.git';
+  // A server whose BC roads repository has been unreadable for `checks` checks.
+  const unreadable = (checks: number) => {
+    const vm = server(['agile-development-operations', 'bc-roads']);
+    vm.setOrigin('bc-roads', NOWHERE);
+    for (let i = 0; i < checks; i += 1) vm.run('--watch');
+    return vm;
+  };
+
+  it('reports a repository it cannot read at the third check in a row, once', () => {
+    const vm = unreadable(0);
+    assert.equal(vm.run('--watch'), '');
+    assert.equal(vm.run('--watch'), '');
+    assert.deepEqual(vm.pings(), []);
+    const out = vm.run('--watch');
+    assert.match(out, /- roads: can't read its repository on GitHub \(3 checks in a row/);
+    assert.match(out, /so it isn't updated: .*\/nowhere\/bc-roads\.git/);
+    assert.match(vm.lastWatch(), /3 checks in a row/);
+    assert.deepEqual(vm.pings(), ['nunner-updates/fail']);
+    assert.equal(vm.run('--watch'), '');
+    assert.deepEqual(vm.pings(), ['nunner-updates/fail']);
+  });
+
+  it('keeps the updates check down when another app is updated meanwhile', () => {
+    const vm = unreadable(3);
+    vm.merge('agile-development-operations');
+    const out = vm.run('--watch');
+    assert.match(out, /- boards: updated .* healthy/);
+    assert.match(out, /- roads: still can't read its repository on GitHub/);
+    assert.deepEqual(vm.pings(), ['nunner-updates/fail', 'nunner-updates/fail']);
+  });
+
+  it('says when the repository can be read again, and updates from it', () => {
+    const vm = unreadable(3);
+    const sha = vm.merge('bc-roads');
+    vm.setOrigin('bc-roads', vm.source('bc-roads'));
+    const out = vm.run('--watch');
+    assert.match(out, /- roads: its repository can be read again/);
+    assert.match(out, /- roads: updated .* healthy/);
+    assert.equal(vm.head('bc-roads'), sha);
+    assert.deepEqual(vm.pings(), ['nunner-updates/fail', 'nunner-updates']);
+  });
+
+  it('reports a recovery with nothing to update', () => {
+    const vm = unreadable(3);
+    vm.setOrigin('bc-roads', vm.source('bc-roads'));
+    assert.match(vm.run('--watch'), /- roads: its repository can be read again/);
+    assert.deepEqual(vm.pings(), ['nunner-updates/fail', 'nunner-updates']);
+    assert.equal(vm.run('--watch'), '');
+  });
+
+  it('counts only failed checks in a row', () => {
+    const vm = unreadable(2);
+    vm.setOrigin('bc-roads', vm.source('bc-roads'));
+    assert.equal(vm.run('--watch'), '');
+    vm.setOrigin('bc-roads', NOWHERE);
+    assert.equal(vm.run('--watch'), '');
+    assert.equal(vm.run('--watch'), '');
+    assert.deepEqual(vm.pings(), []);
+  });
+
+  it('leaves a password in the repository address out of what it reports', async () => {
+    const vm = server(['agile-development-operations', 'bc-roads']);
+    const github = createServer((_request, response) => { response.writeHead(404).end(); });
+    await new Promise<void>((resolve) => { github.listen(0, '127.0.0.1', resolve); });
+    try {
+      const address = github.address();
+      assert.ok(address && typeof address === 'object');
+      vm.setOrigin('bc-roads', `http://user:secret@127.0.0.1:${address.port}/bc-roads.git`);
+      let out = '';
+      for (let i = 0; i < 3; i += 1) out += await vm.runOnTerminal('--watch');
+      out += await vm.runOnTerminal();
+      assert.match(out, /- roads: can't read its repository on GitHub/);
+      assert.match(out, /- roads: couldn't fetch from GitHub; not updated: .*127\.0\.0\.1/);
+      assert.doesNotMatch(out + vm.lastWatch() + vm.curl().join('\n'), /secret/);
     } finally {
       github.closeAllConnections();
       github.close();

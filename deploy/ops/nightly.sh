@@ -16,7 +16,8 @@
 # apps whose main changed on GitHub, so a merged pull request goes live within minutes. Checking
 # costs one git ls-remote per app; when nothing changed it prints nothing and exits. A commit that
 # failed to build or was rolled back isn't tried again until main moves on (the nightly run still
-# retries it). Last report: ~/.local/state/nunner-ops/last-watch.txt; journalctl -u nunner-watch
+# retries it). A repository it can't read at three checks in a row is reported once.
+# Last report: ~/.local/state/nunner-ops/last-watch.txt; journalctl -u nunner-watch
 #
 # Everything runs one step at a time, niced, with nothing in the background: the e2-micro has
 # 1 GB of memory and a fraction of a CPU, and the apps keep serving while this runs.
@@ -150,6 +151,18 @@ disk_free_mb() { df -Pm / | awk 'NR == 2 {print $4}'; }
 # A commit of main that couldn't be put live: kept in $STATE/failed-<app> so the watch doesn't
 # retry it every few minutes. Cleared once main is live.
 failed_sha() { cat "$STATE/failed-$1" 2>/dev/null; }
+# A repository that can't be read: the watch counts the failed checks in a row in
+# $STATE/unreachable-<app> (line 1 the count, line 2 git's error) and reports the third.
+UNREACHABLE_CHECKS=3
+unreachable_checks() { # name -> the count, 0 when it can be read
+  local n
+  n=$(sed -n 1p "$STATE/unreachable-$1" 2>/dev/null)
+  if [[ "$n" =~ ^[0-9]+$ ]]; then echo "$n"; else echo 0; fi
+}
+# git's error on one line, without any sign-in in a URL: it goes to healthchecks.io.
+git_error() { # file
+  tr '\n' ' ' <"$1" | sed -E -e 's#(://)[^/@[:space:]]*@#\1#g' -e 's/ +/ /g' -e 's/ $//' | cut -c1-300
+}
 update_problem() { # name sha message
   UPDATE_PROBLEMS+=("$3")
   [ -n "$2" ] && echo "$2" >"$STATE/failed-$1"
@@ -169,12 +182,13 @@ update_app() { # name dir service host
   # so every docker compose call below (the rollback's too) uses it and the other apps' don't: an
   # empty COMPOSE_FILE is an error, and theirs may come from their own .env.
   if [ "$name" = roads ]; then local -x COMPOSE_FILE=docker-compose.yml:deploy/with-boards.yml; fi
-  if ! git fetch -q origin main 2>/dev/null; then
+  if ! git fetch -q origin main 2>"$STATE/git-error"; then
     # The watch tries again in a few minutes; the nightly run reports it.
     if [ "$WATCH" = 1 ]; then echo "$name: couldn't fetch from GitHub; trying again next time"
-    else UPDATE_PROBLEMS+=("$name: couldn't fetch from GitHub; not updated"); fi
+    else UPDATE_PROBLEMS+=("$name: couldn't fetch from GitHub; not updated: $(git_error "$STATE/git-error")"); fi
     return
   fi
+  rm -f "$STATE/unreachable-$name"
   old=$(git rev-parse HEAD)
   new=$(git rev-parse origin/main)
   [ "$WATCH" = 0 ] && [ "$(date +%u)" = "${REFRESH_WEEKDAY:-7}" ] && refresh=1
@@ -314,27 +328,50 @@ ping_hc() { # check-name ok|fail body
 
 # ---- watch: update the apps whose main changed, within minutes of a merge --------------------
 watch_main() {
-  local name dir service host app remote changed=() started=$SECONDS report
+  local name dir service host app remote changed=() started=$SECONDS report status checks why news=0
   [ "${AUTO_UPDATE:-on}" = on ] && [ "${WATCH_MAIN:-on}" = on ] && [ -n "$DOMAIN" ] || return 0
   for app in "${APPS[@]}"; do
     IFS='|' read -r name dir service host <<<"$app"
-    remote=$(timeout 60 git -C "$dir" ls-remote origin refs/heads/main 2>/dev/null | cut -f1)
-    [ -n "$remote" ] || continue # GitHub didn't answer: try again next time
+    remote=$(timeout 60 git -C "$dir" ls-remote origin refs/heads/main 2>"$STATE/git-error")
+    status=$?
+    remote=${remote%%[[:space:]]*}
+    checks=$(unreachable_checks "$name")
+    if [ $status != 0 ] || [ -z "$remote" ]; then
+      # Try again next time; say so once, when it has failed several times in a row.
+      why=$(git_error "$STATE/git-error")
+      [ $status = 124 ] && why="no answer within 60 seconds"
+      [ -n "$why" ] || why="it has no main branch"
+      checks=$((checks + 1))
+      printf '%s\n%s\n' "$checks" "$why" >"$STATE/unreachable-$name"
+      [ "$checks" = "$UNREACHABLE_CHECKS" ] &&
+        UPDATE_PROBLEMS+=("$name: can't read its repository on GitHub ($checks checks in a row; see Private repositories in deploy/ops/README.md), so it isn't updated: $why")
+      continue
+    fi
+    rm -f "$STATE/unreachable-$name"
+    if [ "$checks" -ge "$UNREACHABLE_CHECKS" ]; then
+      UPDATES+=("$name: its repository can be read again")
+      news=1
+    fi
     [ "$remote" = "$(git -C "$dir" rev-parse HEAD 2>/dev/null)" ] && continue
     [ "$remote" = "$(failed_sha "$name")" ] && continue # tried already; waits for a newer main or the nightly run
     changed+=("$app")
   done
-  [ ${#changed[@]} -gt 0 ] || return 0
+  [ ${#changed[@]} -gt 0 ] || [ $news = 1 ] || [ ${#UPDATE_PROBLEMS[@]} -gt 0 ] || return 0
 
   ATTEMPTED=0
   for app in "${changed[@]}"; do IFS='|' read -r name dir service host <<<"$app"; update_app "$name" "$dir" "$service" "$host" </dev/null; done
   cd "$HOME" || true
-  [ "$ATTEMPTED" = 1 ] || [ ${#UPDATE_PROBLEMS[@]} -gt 0 ] || [ ${#PROBLEMS[@]} -gt 0 ] || return 0
-  # An app still held back by an earlier failure keeps the updates check down.
+  [ "$ATTEMPTED" = 1 ] || [ $news = 1 ] || [ ${#UPDATE_PROBLEMS[@]} -gt 0 ] || [ ${#PROBLEMS[@]} -gt 0 ] || return 0
+  # An app still held back by an earlier failure, or whose repository still can't be read, keeps
+  # the updates check down.
   for app in "${APPS[@]}"; do
     IFS='|' read -r name dir service host <<<"$app"
-    [ -n "$(failed_sha "$name")" ] && ! printf '%s\n' "${UPDATE_PROBLEMS[@]}" "${PROBLEMS[@]}" | grep -q "^$name: " &&
+    printf '%s\n' "${UPDATE_PROBLEMS[@]}" "${PROBLEMS[@]}" | grep -q "^$name: " && continue
+    if [ "$(unreachable_checks "$name")" -ge "$UNREACHABLE_CHECKS" ]; then
+      UPDATE_PROBLEMS+=("$name: still can't read its repository on GitHub, so it isn't updated: $(sed -n 2p "$STATE/unreachable-$name")")
+    elif [ -n "$(failed_sha "$name")" ]; then
       UPDATE_PROBLEMS+=("$name: still on $(git -C "$dir" rev-parse --short HEAD); main $(failed_sha "$name" | cut -c1-7) couldn't be put live, and the nightly run tries it again (the report from that try says why)")
+    fi
   done
 
   report=$(
