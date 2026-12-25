@@ -19,6 +19,9 @@ case "$*" in
 *Config.Image*) echo "\${*: -1}" | sed 's/^id-/image-/' ;;
 *State.Health*) if [ -f "$STUBS/unhealthy-\${*: -1}" ]; then echo unhealthy; else echo healthy; fi ;;
 "image tag image-"*":rollback "*) rm -f "$STUBS/unhealthy-id-\${4#image-}" ;;
+"compose restart caddy")
+  # A broken Caddyfile takes the sites down once Caddy reads it.
+  if grep -q broken deploy/Caddyfile; then touch "$STUBS/site-down"; else rm -f "$STUBS/site-down"; fi ;;
 esac
 exit 0
 `;
@@ -33,7 +36,10 @@ function server(apps: readonly string[]) {
   mkdirSync(stubs);
   const program = (path: string, text: string) => { writeFileSync(path, text); chmodSync(path, 0o755); };
   program(join(stubs, 'docker'), DOCKER);
-  program(join(stubs, 'curl'), '#!/bin/sh\necho "$*" >>"$STUBS/curl.log"\n');
+  program(join(stubs, 'curl'), `#!/bin/sh
+echo "$*" >>"$STUBS/curl.log"
+case "$*" in *"/api/health") [ ! -f "$STUBS/site-down" ] || exit 22 ;; esac
+`);
   program(join(stubs, 'openssl'), '#!/bin/sh\ncat >/dev/null\necho "notAfter=Jan  1 00:00:00 2099 GMT"\n');
   program(join(stubs, 'sleep'), '#!/bin/sh\n');
   const env = {
@@ -51,6 +57,11 @@ function server(apps: readonly string[]) {
     git(source(app), 'commit', '-q', '--allow-empty', '-m', `Change ${app}`);
     return git(source(app), 'rev-parse', 'HEAD');
   };
+  const change = (app: string, file: string, text: string) => {
+    writeFileSync(join(source(app), file), text);
+    git(source(app), 'add', file);
+    return merge(app);
+  };
   for (const app of apps) {
     mkdirSync(source(app), { recursive: true });
     git(source(app), 'init', '-q', '-b', 'main');
@@ -59,6 +70,7 @@ function server(apps: readonly string[]) {
       mkdirSync(join(source(app), 'deploy'));
       program(join(source(app), 'deploy/backup.sh'),
         `#!/bin/sh\nmkdir -p "$HOME/${name}-backups" && echo data | gzip >"$HOME/${name}-backups/${name}-1.tar.gz"\n`);
+      if (name === 'boards') writeFileSync(join(source(app), 'deploy/Caddyfile'), 'good\n');
       git(source(app), 'add', '.');
     }
     merge(app);
@@ -70,6 +82,7 @@ function server(apps: readonly string[]) {
   };
   return {
     merge,
+    change,
     head: (app: string) => git(folder(app), 'rev-parse', 'HEAD'),
     unhealthy: (service: string) => { writeFileSync(join(stubs, `unhealthy-id-${service}`), ''); },
     run: (...args: string[]) => spawnSync('bash', [SCRIPT, ...args], { env, encoding: 'utf8' }).stdout,
@@ -162,6 +175,37 @@ describe('deploy/ops/nightly.sh', { skip: process.platform !== 'linux' && 'needs
       github.closeAllConnections();
       github.close();
     }
+  });
+
+  it('restarts Caddy after a change to the Caddyfile', () => {
+    const vm = server(['agile-development-operations']);
+    const sha = vm.change('agile-development-operations', 'deploy/Caddyfile', 'good, and new\n');
+    assert.match(vm.run('--watch'), /- boards: updated .* healthy/);
+    assert.equal(vm.head('agile-development-operations'), sha);
+    const calls = vm.docker().map((line) => line.split('|')[2]);
+    assert.equal(calls.filter((call) => call === 'compose restart caddy').length, 1);
+    assert.ok(calls.indexOf('compose restart caddy') > calls.indexOf('compose up -d'));
+    assert.ok(!calls.some((call) => call?.includes('caddy reload')));
+  });
+
+  it('leaves Caddy running when the Caddyfile did not change', () => {
+    const vm = server(['agile-development-operations', 'bc-roads']);
+    vm.merge('agile-development-operations');
+    vm.merge('bc-roads');
+    assert.match(vm.run('--watch'), /- boards: updated .* healthy/);
+    assert.ok(!vm.docker().some((line) => line.endsWith('|compose restart caddy')));
+  });
+
+  it('rolls back a Caddyfile that stops the site answering', () => {
+    const vm = server(['agile-development-operations']);
+    const old = vm.head('agile-development-operations');
+    const sha = vm.change('agile-development-operations', 'deploy/Caddyfile', 'broken\n');
+    assert.match(vm.run('--watch'), /- boards: .* rolled back to/);
+    assert.equal(vm.head('agile-development-operations'), old);
+    assert.equal(vm.failed('boards'), sha);
+    assert.equal(vm.docker().filter((line) => line.endsWith('|compose restart caddy')).length, 2);
+    // The site answers again with the old file.
+    assert.match(vm.run(), /- boards: https:\/\/example\.test answers/);
   });
 
   it('leaves BC roads out when it is not on the server', () => {

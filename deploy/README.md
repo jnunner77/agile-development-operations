@@ -218,7 +218,9 @@ myapp.{$DOMAIN} {
 ```
 
 then, in this checkout, `docker compose restart caddy`. Do the same after pulling a change to the
-Caddyfile: a reload isn't enough, because the container keeps the old file until it restarts.
+Caddyfile: a reload isn't enough, because the container keeps the old file until it restarts. The
+[automatic update job](ops/README.md#watching-main) does this restart itself; only a change you
+pull by hand needs it.
 
 ## Security
 
