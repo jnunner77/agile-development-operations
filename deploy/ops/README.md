@@ -220,7 +220,9 @@ Every 5 minutes the `nunner-watch` timer runs `deploy/ops/nightly.sh --watch`:
 - When `main` moved, it updates **only that app** exactly as the nightly run does: build at low
   priority, start, health check, and **roll back** if the new version isn't healthy. The site keeps
   serving the old version while it builds (5–10 minutes on the e2-micro). No backups, base-image
-  refresh or other checks; those stay nightly.
+  refresh or other checks; those stay nightly. A change to Boards' Caddyfile also restarts Caddy
+  (every site is away for a few seconds), and a Caddyfile that stops the Boards site answering is
+  rolled back.
 - A commit that didn't build or was rolled back **isn't tried again every 5 minutes**. The next
   merge to `main` is tried straight away, and the nightly run retries it once a night.
   To retry it now (say, after fixing the checkout on the VM):

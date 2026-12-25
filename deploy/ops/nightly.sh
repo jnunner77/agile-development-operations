@@ -73,6 +73,16 @@ wait_healthy() { # dir service seconds
 
 site_ok() { curl -fsS -m 20 -o /dev/null "https://$1/api/health"; }
 
+# Right after a start, Caddy can take a moment to answer: ask a few times.
+wait_site() { # host
+  local try
+  for try in 1 2 3 4 5 6; do
+    sleep 5
+    site_ok "$1" && return 0
+  done
+  return 1
+}
+
 # ---- 1. backups ------------------------------------------------------------------------------
 backup_app() { # name dir
   local out file
@@ -145,6 +155,13 @@ update_problem() { # name sha message
   [ -n "$2" ] && echo "$2" >"$STATE/failed-$1"
 }
 
+# A changed Caddyfile needs a restart, not a reload: git puts a new file in place, and the
+# container's mount still points at the old one. Run in the app's folder.
+restart_caddy_if_changed() { # name old new log
+  [ "$1" = boards ] && ! git diff --quiet "$2" "$3" -- deploy/Caddyfile || return 0
+  docker compose restart caddy >>"$4" 2>&1
+}
+
 update_app() { # name dir service host
   local name=$1 dir=$2 service=$3 host=$4 old new refresh=0 id image repo log
   cd "$dir" || return
@@ -199,11 +216,8 @@ update_app() { # name dir service host
   fi
   [ $refresh = 1 ] && [ "$name" = boards ] && docker compose pull -q caddy >/dev/null 2>&1
   docker compose up -d >>"$log" 2>&1
-  if wait_healthy "$dir" "$service" 240 && sleep 5 && site_ok "$host"; then
-    # A changed Caddyfile only takes effect once Caddy reloads it.
-    if [ "$name" = boards ] && ! git diff --quiet "$old" "$new" -- deploy/Caddyfile; then
-      docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile >>"$log" 2>&1 || docker compose restart caddy >>"$log" 2>&1
-    fi
+  # Caddy restarts before the site check, so a Caddyfile that breaks the site is rolled back.
+  if wait_healthy "$dir" "$service" 240 && restart_caddy_if_changed "$name" "$old" "$new" "$log" && wait_site "$host"; then
     rm -f "$STATE/failed-$name"
     if [ "$old" = "$new" ]; then UPDATES+=("$name: base images refreshed (${new:0:7}), healthy")
     else UPDATES+=("$name: updated ${old:0:7} → ${new:0:7} ($(git log --format=%s -1 "$new")), healthy"); fi
@@ -213,6 +227,7 @@ update_app() { # name dir service host
   git reset -q --hard "$old"
   [ -n "$image" ] && docker image tag "$repo:rollback" "$image"
   docker compose up -d >>"$log" 2>&1
+  restart_caddy_if_changed "$name" "$old" "$new" "$log"
   if wait_healthy "$dir" "$service" 180; then
     update_problem "$name" "$new" "$name: ${new:0:7} didn't come up healthy, so it was rolled back to ${old:0:7}. Build and start log: $log"
   else
