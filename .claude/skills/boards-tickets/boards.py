@@ -101,11 +101,15 @@ def call(method, path, body=None):
 
 def context():
     where = "GET /api/auth/status"
-    user = need(call("GET", "/api/auth/status"), {"user": (dict, type(None))}, where)["user"]
-    if user is None:
+    status = need(call("GET", "/api/auth/status"), {"enabled": bool, "user": (dict, type(None))}, where)
+    user = status["user"]
+    if not status["enabled"]:
         sys.exit(f"{one_line(os.environ['BOARDS_URL'])} has sign-in off, so it doesn't report who the token acts as "
                  "and tasks can't be assigned to Claude. Point BOARDS_URL at the team's live Boards server "
                  "(sign-in on), or ask a person to turn sign-in on.")
+    if user is None:
+        sys.exit(f"{one_line(os.environ['BOARDS_URL'])} has sign-in on, but the member BOARDS_TOKEN acts as wasn't "
+                 "found. Ask a person for a new token.")
     me = need(user, {"memberId": str}, where)["memberId"]
     db = bootstrap()
     po = next((m["id"] for m in db["members"] if m.get("username") == PO_USERNAME), None)
