@@ -33,7 +33,7 @@ is back **up**:
 | --- | --- | --- |
 | `nunner-nightly` | Something is broken: a backup or copy failed, a site doesn't answer, a certificate is expiring, the disk is 85% full. Also when the job doesn't report at all (VM off or stuck). | Read the report (below). |
 | `nunner-attention` | Something needs a person: cards that need a match or have no price, a binder Overview warning. | Do what it says, usually in the binder. It comes back up the night after. |
-| `nunner-updates` | An update didn't build, or didn't come up healthy and was rolled back. The old version keeps running. | Nothing urgent. Tell Claude what the report says; it retries every night until a fixed version is merged. |
+| `nunner-updates` | An update didn't build, or didn't come up healthy and was rolled back, or an app's repository can't be read. The old version keeps running. | Nothing urgent. Tell Claude what the report says; it retries every night until a fixed version is merged. |
 
 **The report:** each check on healthchecks.io shows the night's full report under its last
 ping. On the VM it's in `~/.local/state/nunner-ops/last-report.txt`, with history in
@@ -193,7 +193,7 @@ with no **PROBLEMS** section. A **NEEDS YOU** section lists anything in the bind
 | `couldn't get Cloud Storage access from the VM's service account` | Step 2's second block didn't finish; run it again. |
 | `copying the backup to gs://… failed: … 403` | The permission line in step 2 didn't run; run `gcloud storage buckets add-iam-policy-binding …` again in Cloud Shell. |
 | `couldn't reach healthchecks.io` | Check the ping key in `~/.config/nunner-ops.env`. |
-| `couldn't fetch from GitHub; not updated` | Usually git can't sign in to GitHub; it can also be that GitHub or the network was down that night. Run the check in [Private repositories](#private-repositories). |
+| `couldn't fetch from GitHub; not updated: …` or `can't read its repository on GitHub` | The report ends with git's error. Usually git can't sign in to GitHub; it can also be that GitHub or the network was down. Run the check in [Private repositories](#private-repositories). |
 | `isn't a clean checkout of main` | Someone edited files on the VM. Run `cd <that folder> && git status`, then `git checkout -- .` to drop the edits (`.env` is safe; it isn't tracked). |
 | `memory: no swap` | Boards `deploy/README.md` step 3 (swap). |
 
@@ -232,6 +232,8 @@ Every 5 minutes the `nunner-watch` timer runs `deploy/ops/nightly.sh --watch`:
 - A failed or rolled-back update sets the **`nunner-updates`** check down, and healthchecks.io emails
   you. It stays down until that app is live on its latest `main` again. A site left down (the
   rollback failed too) also sets **`nunner-nightly`** down at once.
+- A repository it can't read at three checks in a row is reported once, with git's error, and sets
+  **`nunner-updates`** down until it can be read again ([Private repositories](#private-repositories)).
 
 ### Turning it on 🖥
 
@@ -310,11 +312,12 @@ The job runs as you and can't type a password, so git must work without one in e
 Check with:
 
 ```bash
-GIT_TERMINAL_PROMPT=0 git -C ~/bc-roads ls-remote origin refs/heads/main
+env -i HOME="$HOME" PATH="$PATH" GIT_TERMINAL_PROMPT=0 setsid -w git -C ~/bc-roads ls-remote origin refs/heads/main </dev/null
 ```
 
-**Look for** one line: a long code, then `refs/heads/main`. If it asks whether to continue
-connecting, compare the fingerprint as in step 3 below before typing `yes`.
+This runs git as the job does, with no terminal to ask you anything on.
+
+**Look for** one line: a long code, then `refs/heads/main`.
 
 **If not** (`could not read Username`, `Authentication failed`, `Repository not found`,
 `Permission denied (publickey)` or `Host key verification failed`), give the server a read-only
@@ -342,10 +345,11 @@ repositories (Boards and the binder) need none of this.
 
    Run this once by hand: the first connection asks whether to trust GitHub, and the job can't
    answer that. Check that it shows `SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU`
-   (GitHub's published Ed25519 fingerprint), then type `yes`.
+   (GitHub's published Ed25519 fingerprint), then type `yes`. Then run the check at the top of this
+   section again: only that one shows that the job can get in.
 
-The watch stays quiet when GitHub doesn't answer. The nightly run reports it and `nunner-updates`
-goes down.
+One or two failed checks in a row stay quiet. The third is reported with git's error and sets
+`nunner-updates` down; the check comes back up at the first good one.
 
 ---
 
