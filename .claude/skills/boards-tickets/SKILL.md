@@ -43,7 +43,8 @@ ticket is created from it before the implementer starts or any file is edited.
   `create` again, since the server may have made it anyway.
 - whoami and create need the server to say who the token acts as, which Boards does only with
   sign-in on (as on the team's live server). Against a server with sign-in off (a local or demo
-  one) they stop and say so: file tickets on the live server.
+  one) they stop and say so: file tickets on the live server. If sign-in is on but the
+  token's member isn't found, they stop and say that instead: ask a person for a new token.
 
 ```json
 {
