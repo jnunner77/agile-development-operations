@@ -144,6 +144,66 @@ Set up [`deploy/ops`](ops/README.md) once and the server looks after itself. Eve
 Debian security updates install on their own, with reboots only in a 04:15 window. All of it
 stays inside the free tier. The commands below are for doing the same by hand.
 
+## Monthly traffic limit
+
+Google bills what the VM sends to the internet past the first 1 GB a month. To keep a flood of
+requests from running that up unnoticed, [`deploy/ops`](ops/README.md#monthly-traffic-limit) counts
+the web traffic the server sends for Boards, the binder and BC roads together, and once a month's
+limit is reached (20 GiB unless changed) lets **only administrators** in. Normal use is a few GiB.
+It starts counting when `deploy/ops/install.sh` has run; without it nothing is ever cut off.
+
+Until the 1st of the next month (US Pacific time), or until an administrator lifts it:
+
+- **Boards** lets in only administrators signed in through the browser. Everyone else, signed in or
+  not, gets a `503`, and signed-out visitors get a small page with a sign-in form instead of the
+  app. Live updates and downloads that other people had open are closed. Signing in, signed GitHub
+  webhooks and `/api/health` still work.
+- **API tokens are refused**, an administrator's too, including the one Claude uses. Scripts and
+  Claude sessions can't create or update work items until the limit is lifted or the month ends.
+- **The binder** does the same, for its own administrators.
+- **BC roads** is closed to everyone, except `/api/health`, so the nightly checks and updates carry on.
+
+"Administrator" means every account marked as one in Boards (in the binder, every binder
+administrator), so check both lists if it should be only you.
+
+**Manage it** in **Project settings → Traffic** (signed-in administrators only; with sign-in off
+there are none): the figure so far, the limit (1 to 500 GiB) and **Lift the cutoff**, which lets
+everyone back in for one more limit's worth of traffic this month. It is not unlimited: when that is
+used too, the sites close again. Changes apply within about 15 seconds. Without the web page, on the VM:
+
+```bash
+sudo ~/agile-development-operations/deploy/ops/traffic.sh --status
+sudo ~/agile-development-operations/deploy/ops/traffic.sh --lift
+```
+
+> **An administrator whose password has expired, or is still a temporary one, can't get in past
+> the limit**, because changing the password isn't open then. Lift the cutoff on the VM (above),
+> sign in and change it.
+
+**This is not a maximum bill.** It slows the cost down; it doesn't stop it. At the North America
+rate of about $0.12 a GiB, reaching 20 GiB costs about $2.28 (the first GB is free), more for dearer
+destinations. Past that, each further 100 GiB would be about $12, and each lift allows about $2.40
+more. Outgoing traffic that isn't counted (copies and pulls, price lookups, SSH) is extra, and
+should be small.
+
+Past the limit, one address can load the sign-in page about 20 times a minute. Many addresses each
+get that allowance, so the total has no bound. Nor are refusals bounded, even for one address: every
+request still gets a small answer (a `503`, `429` or `403`), as do BC roads' `503`, redirects and TLS
+handshakes. Someone flooding the server can also use up the limit and so close the sites.
+
+**To stop all web traffic by hand in an attack**, from your own computer or Cloud Shell. Every site,
+and your own access to them, is down until you start the VM again:
+
+```bash
+gcloud compute instances stop boards --zone=us-central1-a
+gcloud compute instances start boards --zone=us-central1-a
+```
+
+The VM's external IP address can change when it is started again. With the DuckDNS cron job from
+step 4 in place (`crontab -l` on the VM shows `deploy/duckdns.sh`), the name follows the new address
+within about 5 minutes of the start; without it, set the new address on duckdns.org by hand. The
+count for the month is kept.
+
 ## Day-to-day
 
 **Upgrade to the latest `main`** (`deploy/ops` does this within minutes of a merge):
@@ -231,6 +291,7 @@ The app is built to sit on the open internet. Protections, from the outside in:
 | Google Cloud firewall | Only ports 80 and 443 are open to the world (and SSH, until you lock it down below). |
 | Caddy | HTTPS only (HTTP redirects), HSTS; drops slow or oversized requests (10 s to send headers, 60 s for a body, 60 MB max, 16 KB of headers); closes the connection on well-known attack-scanner paths (`/.env`, `/wp-admin`, `*.php`, …); allows only the HTTP methods the app uses. |
 | App: rate limits | Per client IP for everything; per signed-in person for API use and for changes; a strict limit for anonymous callers while sign-in is on; 5 sign-in attempts per minute per IP; backups, snapshots and imports limited to about one a minute. Administrators signed in through the browser are exempt from all of these except sign-in attempts (API tokens, even an administrator's, are always limited). Limited requests get `429` with `Retry-After`. |
+| App: monthly traffic limit | Past the limit only administrators signed in through the browser are let in, and API tokens are refused ([Monthly traffic limit](#monthly-traffic-limit)). It is not a maximum bill. |
 | App: temporary blocks | An IP is blocked for an hour after repeatedly hitting limits, 20 failed sign-ins in 10 minutes, or probing many non-existent API paths; a signed-in administrator's missing endpoints and limit hits never count towards a block (failed sign-ins still do), but a block turns away everyone at the blocked address, administrators included. Blocks are logged (`docker compose logs app | grep security`). |
 | App: sign-in | Per-username lockout after 5 wrong passwords; slow salted password hashing, with at most 4 checks running at once so floods can't exhaust the CPU; sessions end after the inactivity timeout and after 24 hours regardless; at most 20 sessions per person. |
 | App: requests | 2 MB body limit (50 MB only for an administrator importing a backup, checked before the upload is read); changes from other websites are refused (cross-site request forgery); at most 10 live-update connections per person and 50 per IP (administrators exempt; 500 in all); slow-request timeouts. |
@@ -301,6 +362,7 @@ docker compose up -d
 | `TRUST_PROXY` | `docker-compose.yml` | Set to `1` so the app trusts Caddy's `X-Forwarded-*` headers (HTTPS detection for Secure cookies). Only set it when a proxy is in front. |
 | `AUTH_DISABLED` | `docker-compose.yml` | Emergency sign-in override (see above) |
 | `SECURITY_ALLOWLIST` | `.env` | IPs or IPv4 ranges never rate limited or blocked |
+| `TRAFFIC_DIR` | `docker-compose.yml` | Where the app reads the [monthly traffic limit](#monthly-traffic-limit) that `deploy/ops` keeps; unset, there is none |
 
 The container serves `GET /api/health` (no sign-in needed) for health checks, runs as an
 unprivileged user and stores everything under `/data`.

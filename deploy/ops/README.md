@@ -14,8 +14,8 @@ Once this is set up, the server looks after itself. Every night at 02:30 (Vancou
    Debian). Between nightly runs, **`nunner-watch`** checks `main` every 5 minutes, so a merged pull
    request goes live within about 15 minutes ([Watching main](#watching-main)).
 4. **Cleans up** old Docker images and build cache, so the 30 GB disk doesn't fill.
-5. **Checks** every site over HTTPS, their certificates, disk, swap, and the binder's own
-   Overview checks, including cards that need a match.
+5. **Checks** every site over HTTPS, their certificates, disk, swap, that traffic is being counted,
+   and the binder's own Overview checks, including cards that need a match.
 6. **Reports** to [healthchecks.io](https://healthchecks.io), which **emails you** only when
    something changes.
 
@@ -25,8 +25,10 @@ Also set up:
 - **Reboots** for kernel updates happen only at 04:15, and only when one is needed. The apps
   start again on their own before the binder's 05:00 price run.
 - The system journal is capped at 200 MB.
+- **`nunner-traffic`** counts the web traffic the server sends against a
+  [monthly limit](#monthly-traffic-limit).
 
-You get three checks on healthchecks.io. Each emails you when it goes **down**, and again when it
+You get four checks on healthchecks.io. Each emails you when it goes **down**, and again when it
 is back **up**:
 
 | Check | Goes down when | What to do |
@@ -34,6 +36,7 @@ is back **up**:
 | `nunner-nightly` | Something is broken: a backup or copy failed, a site doesn't answer, a certificate is expiring, the disk is 85% full. Also when the job doesn't report at all (VM off or stuck). | Read the report (below). |
 | `nunner-attention` | Something needs a person: cards that need a match or have no price, a binder Overview warning. | Do what it says, usually in the binder. It comes back up the night after. |
 | `nunner-updates` | An update didn't build, or didn't come up healthy and was rolled back, or an app's repository can't be read. The old version keeps running. | Nothing urgent. Tell Claude what the report says; it retries every night until a fixed version is merged. |
+| `nunner-traffic` | The month's traffic limit is reached (only administrators are let in), or the counting service has stopped reporting, which can take about a day to show. | If it's the limit: see [Monthly traffic limit](#monthly-traffic-limit). Otherwise `systemctl status nunner-traffic` on the VM. |
 
 **The report:** each check on healthchecks.io shows the night's full report under its last
 ping. On the VM it's in `~/.local/state/nunner-ops/last-report.txt`, with history in
@@ -50,7 +53,7 @@ ping. On the VM it's in `~/.local/state/nunner-ops/last-report.txt`, with histor
   costs no network.
 - **Network (1 GB out a month):** the copies to Cloud Storage don't count. Pings to
   healthchecks.io are a few KB a night.
-- **healthchecks.io:** the free plan has 20 checks; this uses 3.
+- **healthchecks.io:** the free plan has 20 checks; this uses 4.
 
 ---
 
@@ -121,7 +124,7 @@ delete them, and it can't touch anything else in the project.
    address you want alerts sent to.
 2. In your project, open **Settings**. Under **Ping key**, click **Create**, then copy the key
    (about 22 letters and digits).
-3. **Integrations** already lists your email. Nothing else to set up: the three checks create
+3. **Integrations** already lists your email. Nothing else to set up: the checks create
    themselves on the first run.
 
 ### 4. Install on the VM 🖥
@@ -144,6 +147,7 @@ Wrote /etc/systemd/system/nunner-ops.service
 Wrote /etc/systemd/system/nunner-ops.timer
 Wrote /etc/systemd/system/nunner-reboot.service
 Wrote /etc/systemd/system/nunner-reboot.timer
+Wrote /etc/systemd/system/nunner-traffic.service
 Wrote /etc/apt/apt.conf.d/52nunner-ops
 Wrote /etc/systemd/journald.conf.d/nunner-ops.conf
 Removed the old backup lines from crontab (nunner-ops does them):
@@ -199,8 +203,8 @@ with no **PROBLEMS** section. A **NEEDS YOU** section lists anything in the bind
 
 ### 6. Check the alerts 🌐
 
-On healthchecks.io you now have **nunner-nightly**, **nunner-attention** and **nunner-updates**.
-Nightly and updates should be **up** (green). Attention is green unless the report has a
+On healthchecks.io you now have **nunner-nightly**, **nunner-attention**, **nunner-updates** and
+**nunner-traffic**. Nightly, updates and traffic should be **up** (green). Attention is green unless the report has a
 **NEEDS YOU** section.
 
 Optional: make the "late" alert exact. For each check, **Edit schedule**, choose **Cron**,
@@ -353,6 +357,55 @@ One or two failed checks in a row stay quiet. The third is reported with git's e
 
 ---
 
+## Monthly traffic limit
+
+`install.sh` also installs **`nunner-traffic`**, a service that runs `deploy/ops/traffic.sh --loop`
+as root. Every 10 seconds it adds up what left the server from ports 80 and 443 (two `iptables`
+rules that only count; nothing is ever dropped), adds 5% for packet headers, and keeps the month's
+total (US Pacific time) in `/var/lib/nunner-traffic/`, across restarts. Past the limit (20 GiB
+unless changed) only administrators are let in and API tokens are refused; what that means, what it
+can still cost (there is no maximum) and how to manage it is in
+[the deployment guide](../README.md#monthly-traffic-limit).
+
+- It pings `nunner-traffic` on healthchecks.io when the limit is passed or lifted, and every 12
+  hours: up below the limit, down past it. No pings means counting has stopped.
+- The nightly report has a line such as `traffic: 3.2 of 20 GiB this month`, with
+  `only administrators are let in` past the limit. Figures more than 10 minutes old are a
+  **PROBLEM**; none at all is a **NEEDS YOU** to run `install.sh`.
+- If counting stops, the last decision stands: open sites stay open until the service is running
+  again (systemd restarts it after 10 seconds).
+- After an update to the script, the service restarts itself with the new version.
+
+| Command (on the VM, in `~/agile-development-operations`) | |
+| --- | --- |
+| `sudo deploy/ops/traffic.sh --status` | The month, used, limit, whether past it, and when last counted |
+| `sudo deploy/ops/traffic.sh --lift` | Let everyone back in for one more limit's worth this month |
+| `sudo deploy/ops/traffic.sh --set-used 3` | Set this month's figure in GiB, e.g. to include what was sent before counting started |
+| `systemctl status nunner-traffic` | Whether the service runs; `journalctl -u nunner-traffic` for its log |
+
+**Turning it on** where `deploy/ops` was installed before the limit existed, once the change is
+merged and live:
+
+```bash
+cd ~/agile-development-operations
+git log --oneline -1          # should show the merge that adds the traffic limit
+deploy/ops/install.sh
+systemctl status nunner-traffic --no-pager
+sudo deploy/ops/traffic.sh --status
+```
+
+Counting starts at 0 then.
+
+**Testing the cutoff:** note the "used" figure from `--status`, then
+
+```bash
+sudo deploy/ops/traffic.sh --set-used 21    # past a 20 GiB limit
+# check all three sites signed out, then sign in as an administrator
+sudo deploy/ops/traffic.sh --set-used 0     # or the figure you noted
+```
+
+---
+
 ## Day to day
 
 - **Change a setting:** edit `~/.config/nunner-ops.env` (`AUTO_UPDATE=off` stops automatic
@@ -369,4 +422,5 @@ One or two failed checks in a row stay quiet. The third is reported with git's e
 - **Restore from Cloud Storage:** download an archive in the console (**Cloud Storage → Buckets →
   <your bucket> → binder/ or boards/ → Download**), upload it to the VM, then follow the
   "Roll back the ledger's data" or Boards restore steps.
-- **Turn it off:** `deploy/ops/install.sh --remove` (the bucket and its copies stay).
+- **Turn it off:** `deploy/ops/install.sh --remove` (the bucket and its copies stay). It also stops
+  counting traffic and lets everyone in.

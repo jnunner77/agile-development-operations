@@ -11,6 +11,7 @@ import { SprintDialog } from '../components/SprintDialog';
 import { SecuritySettings } from './SecuritySettings';
 import { IntegrationsSettings } from './IntegrationsSettings';
 import { ApiTokensSettings } from './ApiTokensSettings';
+import { TrafficSettings } from './TrafficSettings';
 import { formatBytes, formatDateTime, timeAgo } from '../lib/format';
 import { useSortedSprints, useToday } from '../lib/hooks';
 import { toast, useStore } from '../store';
@@ -24,6 +25,7 @@ const TABS = [
   { key: 'authentication', label: 'Authentication', icon: 'lock', adminOnly: true },
   { key: 'integrations', label: 'Integrations', icon: 'github', adminOnly: true },
   { key: 'api-tokens', label: 'API tokens', icon: 'lock' },
+  { key: 'traffic', label: 'Traffic', icon: 'chart', signedInAdminOnly: true },
 ];
 
 /** With sign-in on, only administrators can change project settings. */
@@ -34,7 +36,9 @@ export function useCanAdminister() {
 export function SettingsPage() {
   const { tab } = useParams();
   const canAdminister = useCanAdminister();
-  const tabs = TABS.filter((t) => !t.adminOnly || canAdminister);
+  // Not for everyone while sign-in is off, unlike the other administration tabs.
+  const signedInAdmin = useStore((s) => !!s.auth?.enabled && !!s.auth.user?.isAdmin);
+  const tabs = TABS.filter((t) => (!t.adminOnly || canAdminister) && (!t.signedInAdminOnly || signedInAdmin));
   if (!tabs.some((t) => t.key === tab)) return <Navigate to="/settings/general" replace />;
   return (
     <div className="page">
@@ -67,6 +71,7 @@ export function SettingsPage() {
           {tab === 'authentication' && <SecuritySettings />}
           {tab === 'integrations' && <IntegrationsSettings />}
           {tab === 'api-tokens' && <ApiTokensSettings />}
+          {tab === 'traffic' && <TrafficSettings />}
         </div>
       </div>
     </div>

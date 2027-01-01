@@ -20,6 +20,12 @@ auth=(-H "Authorization: Bearer $BOARDS_TOKEN" -H "Content-Type: application/jso
   a `Retry-After` header. API tokens are always limited, even an administrator's; in the browser
   an administrator signed in with a password is not (sign-in attempts are limited for everyone).
 - Errors are `{"error": "message"}`.
+- **Past the server's [monthly traffic limit](../deploy/README.md#monthly-traffic-limit), every API
+  token is refused** with `503` and `code: "traffic_limit"`: "This month's traffic limit has been
+  reached, so API tokens are refused. An administrator can lift it in Project settings → Traffic."
+  That includes an administrator's tokens and the one Claude uses, so no work items can be created
+  or updated with a token until it is lifted or the month ends. Only `/api/health`,
+  `POST /api/auth/login` and signed GitHub webhooks answer as usual.
 
 ## Reading
 
@@ -75,6 +81,24 @@ pbi=$(curl -s "${auth[@]}" -X POST "$BOARDS_URL/api/workitems" -d "$(jq -n --arg
 curl -s "${auth[@]}" -X POST "$BOARDS_URL/api/workitems" \
   -d "{\"type\":\"Task\",\"title\":\"Provision storage\",\"parentId\":$pbi,\"originalEstimate\":4}" | jq .result.id
 ```
+
+## Monthly traffic limit
+
+For administrators signed in with a session only: API tokens, other accounts and anyone while
+sign-in is off get `403`.
+
+| Request | Body | Returns |
+| --- | --- | --- |
+| `GET /api/traffic` | | `{ counting, usage, limitGib, stale }` |
+| `PUT /api/traffic/limit` | `{ "limitGib": 1 to 500 }` | the same |
+| `POST /api/traffic/lift` | | the same; `409` unless past the limit |
+
+`usage` is `null` when the server doesn't count traffic (`counting: false`, and changes get `409`),
+otherwise `{ month, usedBytes, limitBytes, over, checkedAt }`. `stale` is true when nothing has been
+counted for 5 minutes. A change takes about 15 seconds to show in `usage`.
+
+Past the limit, requests from anyone else get `503` with `{ "error", "code": "traffic_limit" }`, and
+an address making many of them gets `429`.
 
 ## Sprints and capacity
 
