@@ -260,10 +260,11 @@ export function requestPipeline(options: PipelineOptions): (req: IncomingMessage
       const who = token ? null : await authenticator.sessionOnly(req);
       if (!who || !isSignedInAdmin(who)) {
         const health = (req.method === 'GET' || req.method === 'HEAD') && CLOSED_HEALTH.test(path);
-        if (!passesClosed(req.method, path, token)) {
+        // The health check is never counted: a limited one could roll an update back, and saves nothing.
+        if (!health && !passesClosed(req.method, path, token)) {
           const limited = security ? security.closedPage(ip, closedCount(req.method ?? 'GET', path)) : null;
           if (limited) return refuse(res, limited);
-          if (!health) return answerClosed(req, res, path, token);
+          return answerClosed(req, res, path, token);
         }
       }
     }

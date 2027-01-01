@@ -228,6 +228,13 @@ describe('deploy/ops/traffic.sh', { skip: process.platform !== 'linux' && 'needs
     vm.set('month', '2027-02');
     assert.equal(vm.run('--once').status, 1);
     assert.deepEqual([vm.usage(), vm.over()], [before, true]);
+    // A lift saved in Boards is for the month it was shown, which is the old one.
+    vm.settings(`limit_gib=20\nlifted_month=2027-01\nlifted_at=${21 * GIB}\n`);
+    vm.run('--once');
+    assert.deepEqual([vm.usage().month, vm.usage().limitBytes, vm.over()], ['2027-01', 41 * GIB, false]);
+    vm.settings('limit_gib=20\n');
+    vm.run('--once');
+    assert.equal(vm.over(), true);
     // Settings changed meanwhile still apply: a higher limit, then a lift.
     vm.settings('limit_gib=30\n');
     vm.run('--once');

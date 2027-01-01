@@ -625,10 +625,11 @@ describe('the request pipeline past the monthly traffic limit', () => {
       assert.deepEqual([limited.status, limited.headers.get('retry-after')], [429, '3']);
     }
     assert.equal((await call('/api/things')).status, 503);
-    assert.equal((await call('/api/health')).status, 200);
-    for (let i = 0; i < 18; i++) assert.equal((await call('/api/things')).status, 503);
+    for (let i = 0; i < 19; i++) assert.equal((await call('/api/things')).status, 503);
+    for (let i = 0; i < 20; i++) assert.equal((await call('/closed.js')).status, 200);
+    for (const p of ['/', '/closed.js', '/api/things']) assert.equal((await call(p)).status, 429, p);
+    for (let i = 0; i < 30; i++) assert.equal((await call('/api/health', { method: i % 2 ? 'HEAD' : 'GET' })).status, 200);
     assert.equal((await call('/api/things')).status, 429);
-    assert.equal((await call('/api/health')).status, 429);
     assert.equal(security.isBanned('192.0.2.50'), false);
     assert.equal((await call('/api/auth/login', { method: 'POST' })).status, 200);
     assert.equal((await call('/api/things', { cookie: 'admin' })).status, 200);

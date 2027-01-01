@@ -152,7 +152,8 @@ the web traffic the server sends for Boards, the binder and BC roads together, a
 limit is reached (20 GiB unless changed) lets **only administrators** in. Normal use is a few GiB.
 It starts counting when `deploy/ops/install.sh` has run; without it nothing is ever cut off.
 
-Until the 1st of the next month (US Pacific time), or until an administrator lifts it:
+Normally until the 1st of the next month (US Pacific time; see [If counting stops](#if-counting-stops)),
+or until an administrator lifts it:
 
 - **Boards** lets in only administrators signed in through the browser. Everyone else, signed in or
   not, gets a `503` (a `429` after too many in a minute), and signed-out visitors get a small page with a sign-in form instead of the
@@ -174,6 +175,20 @@ used too, the sites close again. Changes apply within about 15 seconds. Without 
 ```bash
 sudo ~/agile-development-operations/deploy/ops/traffic.sh --status
 sudo ~/agile-development-operations/deploy/ops/traffic.sh --lift
+```
+
+#### If counting stops
+
+The last decision stands until a count succeeds, also past the 1st: open sites stay open, and closed
+ones stay closed to everyone but administrators until counting works again or the limit is lifted.
+Administrators can still sign in, the nightly report lists it as a problem, and healthchecks.io
+emails you once the pings stop, which can take about a day. Lifting in Boards works while the
+service runs, even if it can't count. If it has no effect, the service isn't running. On the VM:
+
+```bash
+systemctl status nunner-traffic --no-pager
+sudo systemctl restart nunner-traffic
+sudo ~/agile-development-operations/deploy/ops/traffic.sh --lift   # if it still can't count
 ```
 
 **This is not a maximum bill.** It slows the cost down; it doesn't stop it. At the North America

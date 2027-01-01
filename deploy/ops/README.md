@@ -376,7 +376,9 @@ can still cost (there is no maximum) and how to manage it is in
   **PROBLEM**; none at all is a **NEEDS YOU** to run `install.sh`.
 - If counting stops, the last decision stands, also past the 1st of the month: open sites stay open,
   and closed ones stay closed until counting works again or an administrator lifts the cutoff
-  (systemd restarts a stopped service after 10 seconds).
+  (systemd restarts a stopped service after 10 seconds). A lift in the browser needs the service
+  running to apply it; `sudo deploy/ops/traffic.sh --lift` works without it
+  ([what to do](../README.md#if-counting-stops)).
 - After an update to the script, the service restarts itself with the new version.
 
 | Command (on the VM, in `~/agile-development-operations`) | |
