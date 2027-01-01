@@ -299,6 +299,11 @@ traffic_status() {
     attention "traffic: nothing is counted yet; run deploy/ops/install.sh in $BOARDS_DIR"
     return
   fi
+  # traffic.sh counts IPv4 only, which is all this server has unless someone adds IPv6 to it.
+  # Public addresses start with 2 or 3; Docker's private ones (fd..) don't matter here.
+  if ip -6 -o addr show scope global 2>/dev/null | awk '$4 ~ /^[23]/ { found = 1 } END { exit !found }'; then
+    attention "traffic: this server has a public IPv6 address, and what it sends over IPv6 isn't counted towards the monthly limit (see Monthly traffic limit in deploy/ops/README.md)"
+  fi
   used=$(sed -n 's/.*"usedBytes":\([0-9]*\).*/\1/p' "$file")
   limit=$(sed -n 's/.*"limitBytes":\([0-9]*\).*/\1/p' "$file")
   checked=$(sed -n 's/.*"checkedAt":"\([0-9A-Za-z:.-]*\)".*/\1/p' "$file")

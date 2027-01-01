@@ -380,6 +380,9 @@ can still cost (there is no maximum) and how to manage it is in
   running to apply it; `sudo deploy/ops/traffic.sh --lift` works without it
   ([what to do](../README.md#if-counting-stops)).
 - After an update to the script, the service restarts itself with the new version.
+- Only IPv4 is counted, which is all the server has as set up in the
+  [deployment guide](../README.md). If it's ever given a public IPv6 address, the nightly report
+  says so under **NEEDS YOU**: remove the address, or have IPv6 counted before relying on the limit.
 
 | Command (on the VM, in `~/agile-development-operations`) | |
 | --- | --- |

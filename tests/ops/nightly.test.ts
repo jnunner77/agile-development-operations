@@ -42,6 +42,8 @@ case "$*" in *"/api/health") [ ! -f "$STUBS/site-down" ] || exit 22 ;; esac
 `);
   program(join(stubs, 'openssl'), '#!/bin/sh\ncat >/dev/null\necho "notAfter=Jan  1 00:00:00 2099 GMT"\n');
   program(join(stubs, 'sleep'), '#!/bin/sh\n');
+  // The server's global IPv6 addresses, none unless a test sets them; never this machine's.
+  program(join(stubs, 'ip'), '#!/bin/sh\ncat "$STUBS/ipv6" 2>/dev/null || true\n');
   const env = {
     PATH: `${stubs}:${process.env['PATH'] ?? ''}`, HOME: home, STUBS: stubs, DOMAIN: 'example.test',
     MIN_FREE_MB: '0', REFRESH_WEEKDAY: '0', HC_PING_KEY: 'test-key', NUNNER_TRAFFIC_DIR: join(home, 'traffic'),
@@ -89,6 +91,7 @@ case "$*" in *"/api/health") [ ! -f "$STUBS/site-down" ] || exit 22 ;; esac
   };
   return {
     traffic,
+    ipv6: (address: string) => { writeFileSync(join(stubs, 'ipv6'), `2: ens4    inet6 ${address} scope global\n`); },
     merge,
     change,
     source,
@@ -334,6 +337,23 @@ describe('deploy/ops/nightly.sh', { skip: process.platform !== 'linux' && 'needs
     assert.match(vm.run(), /NEEDS YOU: traffic: nothing is counted yet; run deploy\/ops\/install\.sh/);
     vm.traffic(3, false, 11);
     assert.match(vm.run(), /PROBLEM: traffic: not counted since /);
+  });
+
+  it('asks for you when the server has a public IPv6 address, which is not counted', () => {
+    const vm = server(['agile-development-operations']);
+    const warning = /NEEDS YOU: traffic: this server has a public IPv6 address, .*isn't counted/;
+    vm.traffic(3.2, false);
+    assert.doesNotMatch(vm.run(), /IPv6/);
+    vm.ipv6('fd00:dead:beef::1/64');
+    assert.doesNotMatch(vm.run(), /IPv6/);
+    vm.ipv6('2600:1900:4000:1::1/128');
+    const out = vm.run();
+    assert.match(out, warning);
+    assert.match(out, /- traffic: 3\.2 of 20 GiB this month\n/);
+    vm.traffic(3, false, 11);
+    const stopped = vm.run();
+    assert.match(stopped, warning);
+    assert.match(stopped, /PROBLEM: traffic: not counted since /);
   });
 
   it('leaves BC roads out when it is not on the server', () => {

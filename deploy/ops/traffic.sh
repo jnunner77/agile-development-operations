@@ -13,6 +13,8 @@
 # Bytes are counted by two iptables rules without a target on what leaves from ports 80 and 443
 # (what Caddy sends, compressed and encrypted, refusals included), so copies to Cloud Storage and
 # other outgoing traffic aren't counted. Months are US Pacific time, as Google bills them.
+# Only IPv4 is counted: the server has no public IPv6 address, and nightly.sh says so if it ever
+# gets one.
 #
 # In NUNNER_TRAFFIC_DIR (default /var/lib/nunner-traffic):
 #   state/usage.json  the figures, read by the apps (never written by them)
