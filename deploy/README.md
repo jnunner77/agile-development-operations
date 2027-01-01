@@ -155,7 +155,7 @@ It starts counting when `deploy/ops/install.sh` has run; without it nothing is e
 Until the 1st of the next month (US Pacific time), or until an administrator lifts it:
 
 - **Boards** lets in only administrators signed in through the browser. Everyone else, signed in or
-  not, gets a `503`, and signed-out visitors get a small page with a sign-in form instead of the
+  not, gets a `503` (a `429` after too many in a minute), and signed-out visitors get a small page with a sign-in form instead of the
   app. Live updates and downloads that other people had open are closed. Signing in and out,
   changing an expired or temporary password, signed GitHub webhooks and `/api/health` still work.
 - **API tokens are refused**, an administrator's too, including the one Claude uses. Scripts and
@@ -183,11 +183,11 @@ more. Outgoing traffic that isn't counted (copies and pulls, price lookups, SSH)
 should be small.
 
 Past the limit, one address can load the sign-in page about 20 times a minute. Other requests have
-their own allowance of 20 a minute, after which they get a shorter refusal that still costs a
-little. Many addresses each get that allowance, so the total has no bound. Nor are refusals bounded,
-even for one address: every request still gets a small answer (a `503`, `429` or `403`), as do BC
-roads' `503`, redirects and TLS handshakes. Someone flooding the server can also use up the limit
-and so close the sites.
+their own allowance of 20 a minute, after which they get a `429` instead of the `503`: a shorter
+refusal that still costs a little. So does the sign-in page past its 20. Many addresses each get
+that allowance, so the total has no bound. Nor are refusals bounded, even for one address: every
+request still gets a small answer (a `503`, `429` or `403`), as do BC roads' `503`, redirects and
+TLS handshakes. Someone flooding the server can also use up the limit and so close the sites.
 
 **To stop all web traffic by hand in an attack**, from your own computer or Cloud Shell. Every site,
 and your own access to them, is down until you start the VM again:

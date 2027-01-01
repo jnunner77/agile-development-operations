@@ -57,7 +57,13 @@ const EVENTS = /^\/events\/?$/i;
 // signing in and out, changing your own password (so an administrator whose password has expired or
 // is temporary can get in), GitHub's signed webhooks and the health check.
 const CLOSED_POSTS = /^\/api\/(auth\/(login|password|logout)|integrations\/github\/webhook)\/?$/i;
+const CLOSED_WEBHOOK = /^\/api\/integrations\/github\/webhook\/?$/i;
 const CLOSED_HEALTH = /^\/api\/health\/?$/i;
+
+/** Whether a POST still works past the traffic limit. With an API token only the webhook does: tokens are refused. */
+function passesClosed(method: string | undefined, path: string, token: boolean): boolean {
+  return method === 'POST' && (token ? CLOSED_WEBHOOK : CLOSED_POSTS).test(path);
+}
 
 function header(req: IncomingMessage, name: string): string | undefined {
   const value = req.headers[name];
@@ -204,9 +210,10 @@ export function requestPipeline(options: PipelineOptions): (req: IncomingMessage
     const identity = await authenticator.identify(req);
     state.identity = identity;
     state.unlimited = exemptFromRateLimits(identity.identity);
-    if (traffic && !isSignedInAdmin(identity.identity) && !(method === 'POST' && CLOSED_POSTS.test(`/api${path}`))) {
+    const token = identity.identity.via === 'token';
+    if (traffic && !isSignedInAdmin(identity.identity) && !passesClosed(method, `/api${path}`, token)) {
       // The limit may have been reached while the caller was being identified.
-      if (traffic.closed()) return void res.destroy();
+      if (traffic.closed()) return answerClosed(req, res, `/api${path}`, token);
       hold(res);
     }
     if (security) {
@@ -253,8 +260,7 @@ export function requestPipeline(options: PipelineOptions): (req: IncomingMessage
       const who = token ? null : await authenticator.sessionOnly(req);
       if (!who || !isSignedInAdmin(who)) {
         const health = (req.method === 'GET' || req.method === 'HEAD') && CLOSED_HEALTH.test(path);
-        const passes = req.method === 'POST' && CLOSED_POSTS.test(path);
-        if (!passes) {
+        if (!passesClosed(req.method, path, token)) {
           const limited = security ? security.closedPage(ip, closedCount(req.method ?? 'GET', path)) : null;
           if (limited) return refuse(res, limited);
           if (!health) return answerClosed(req, res, path, token);

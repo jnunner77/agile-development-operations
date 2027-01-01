@@ -516,7 +516,7 @@ describe('the request pipeline past the monthly traffic limit', () => {
     return req.headers.cookie === 'member' ? member : nobody;
   };
 
-  async function serve(over = true, staticDir: string | null = fileURLToPath(publicDir)) {
+  async function serve(over = true, staticDir: string | null = fileURLToPath(publicDir), whileIdentifying: (monitor: MemoryTrafficMonitor) => void = () => {}) {
     const monitor = new MemoryTrafficMonitor(usage(over));
     const security = new Security({ ban: { violations: 1, authFailures: 1000, notFound: 1000, windowMs: 60_000, durationMs: 60_000 } }, () => 0);
     const handler = requestPipeline({
@@ -528,7 +528,10 @@ describe('the request pipeline past the monthly traffic limit', () => {
           .add('POST', '/integrations/github/webhook', async (_req, res) => sendJson(res, 200, { received: true }))
           .add('GET', '/things', async (_req, res) => sendJson(res, 200, { ok: true })),
       authenticator: {
-        identify: async (req) => ({ identity: who(req), sessionToken: 'session' }),
+        identify: async (req) => {
+          whileIdentifying(monitor);
+          return { identity: who(req), sessionToken: 'session' };
+        },
         stillSignedIn: async () => true,
         sessionOnly: async (req) => who({ headers: { cookie: req.headers.cookie } } as http.IncomingMessage),
       },
@@ -570,6 +573,24 @@ describe('the request pipeline past the monthly traffic limit', () => {
       assert.equal(/API tokens are refused/.test(body.error), 'token' in options);
     }
     assert.equal((await call('/api/bootstrap', { cookie: 'member' })).status, 503);
+  });
+
+  it('refuses API tokens the sign-in routes too, but not the webhook', async () => {
+    const { call } = await serve();
+    for (const p of ['/api/auth/login', '/api/auth/password', '/api/auth/logout']) {
+      const res = await call(p, { method: 'POST', token: true });
+      const body = (await res.json()) as { error: string; code: string };
+      assert.deepEqual([res.status, body.code], [503, 'traffic_limit'], p);
+      assert.match(body.error, /API tokens are refused/);
+    }
+    assert.equal((await call('/api/integrations/github/webhook', { method: 'POST', token: true })).status, 200);
+    assert.equal((await call('/api/health', { token: true })).status, 200);
+  });
+
+  it('answers 503 when the limit is reached while the caller is being identified', async () => {
+    const { call } = await serve(false, null, (monitor) => monitor.set(usage(true)));
+    const res = await call('/api/things', { cookie: 'member' });
+    assert.deepEqual([res.status, ((await res.json()) as { code: string }).code], [503, 'traffic_limit']);
   });
 
   it('still takes sign-ins and sign-outs, password changes, webhooks and health checks', async () => {
