@@ -33,5 +33,16 @@ export function mayModerateCommentsOf(identity: Identity): boolean {
  * lockouts apply to everyone.
  */
 export function exemptFromRateLimits(identity: Identity): boolean {
+  return isSignedInAdmin(identity);
+}
+
+/** An administrator signed in with a session while sign-in is on: never an API token. */
+export function isSignedInAdmin(identity: Identity): boolean {
   return identity.via === 'session' && identity.signInEnabled && identity.isAdmin && identity.member !== null;
+}
+
+/** For what only a signed-in administrator may do, unlike `requireAdmin`, which lets everyone while sign-in is off. */
+export function requireSignedInAdmin(identity: Identity): Result<void, AccessError> {
+  if (isSignedInAdmin(identity)) return ok(undefined);
+  return err({ code: 'ADMIN_ONLY', reason: identity.via === 'token' ? 'token' : 'not-admin' });
 }

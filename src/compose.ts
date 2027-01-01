@@ -103,6 +103,12 @@ import type { HttpFailure } from '#presentation/http/errors.ts';
 import type { TrustProxy } from '#presentation/http/pipeline/client-address.ts';
 import { requestPipeline } from '#presentation/http/pipeline/pipeline.ts';
 import { Security } from '#presentation/http/pipeline/security.ts';
+import { ChangeTrafficLimit } from '#application/traffic/change-traffic-limit.ts';
+import { GetTraffic } from '#application/traffic/get-traffic.ts';
+import { LiftTrafficCutoff } from '#application/traffic/lift-traffic-cutoff.ts';
+import type { TrafficControl, TrafficMonitor } from '#application/traffic/ports.ts';
+import { MemoryTrafficControl, MemoryTrafficMonitor } from '#infrastructure/memory/traffic.ts';
+import { trafficRoutes } from '#presentation/traffic/routes.ts';
 
 export interface AuthOptions {
   /** The time, in milliseconds since the epoch; tests pass their own clock. */
@@ -170,6 +176,13 @@ export interface CreateAppOptions {
   readonly auth?: Auth;
   /** Where published domain events go; a private bus if omitted. */
   readonly events?: LocalEventBus;
+  /** The monthly traffic limit; without it, nothing is counted and nobody is cut off. */
+  readonly traffic?: Traffic | undefined;
+}
+
+export interface Traffic {
+  readonly monitor: TrafficMonitor;
+  readonly control: TrafficControl;
 }
 
 /** Repositories over the JSON store and sign-in files, plus the services every use case shares. */
@@ -202,7 +215,7 @@ export function composeDeps(store: Store, auth: Auth, events: LocalEventBus): Ap
 }
 
 /** Every slice that has moved into the layers, as HTTP routes relative to /api. */
-export function composeRoutes(deps: AppDeps, signInDeps: SignInDeps, context: RequestContext): Pick<Router, 'handle' | 'owns'> {
+export function composeRoutes(deps: AppDeps, signInDeps: SignInDeps, traffic: Traffic, context: RequestContext): Pick<Router, 'handle' | 'owns'> {
   const identify = context.caller;
   const signIn = signInRoutes({
     context,
@@ -272,7 +285,14 @@ export function composeRoutes(deps: AppDeps, signInDeps: SignInDeps, context: Re
     importBackup: new ImportBackup(deps),
     resetProject: new ResetProject(deps),
   });
-  return combineRoutes(signIn, workItems, team, integrations, backups);
+  const trafficDeps = { ...traffic, clock: deps.clock };
+  const limit = trafficRoutes({
+    context,
+    getTraffic: new GetTraffic(trafficDeps),
+    changeTrafficLimit: new ChangeTrafficLimit(trafficDeps),
+    liftTrafficCutoff: new LiftTrafficCutoff(trafficDeps),
+  });
+  return combineRoutes(signIn, workItems, team, integrations, backups, limit);
 }
 
 /** How often the server checks whether a scheduled snapshot is due. */
@@ -304,8 +324,9 @@ export function composeApp(options: CreateAppOptions): ComposedApp {
   // Sign-in keeps its own clock, so tests can move time for sessions, lockouts and expiry alone.
   const signInDeps: SignInDeps = { ...deps, clock: auth.deps.clock };
   const authenticator = new Authenticator(new IdentifyCaller(signInDeps));
+  const traffic = options.traffic ?? { monitor: new MemoryTrafficMonitor(), control: new MemoryTrafficControl() };
   const handler = requestPipeline({
-    routes: (context) => composeRoutes(deps, signInDeps, context),
+    routes: (context) => composeRoutes(deps, signInDeps, traffic, context),
     authenticator,
     signInEnabled: () => auth.enabled,
     resolveCaller: new ResolveCaller(deps),
@@ -314,6 +335,7 @@ export function composeApp(options: CreateAppOptions): ComposedApp {
     security,
     trustProxy: options.trustProxy,
     staticDir: options.staticDir,
+    traffic: traffic.monitor,
     describeError: describeStoreError,
   });
   const app = http.createServer(handler);

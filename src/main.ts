@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { emptyDatabase } from '#infrastructure/json-store/schema.ts';
 import { Store } from '#infrastructure/json-store/store.ts';
 import { LocalEventBus } from '#infrastructure/local-event-bus.ts';
+import { FileTrafficControl, FileTrafficMonitor } from '#infrastructure/traffic/traffic-files.ts';
 import { buildDemoDatabase } from '#infrastructure/json-store/demo-project.ts';
 import { Security } from '#presentation/http/pipeline/security.ts';
 import { composeApp, createAuth } from './compose.ts';
@@ -31,11 +32,17 @@ security.start();
 const events = new LocalEventBus();
 if (/^(1|true|yes)$/i.test(env['EVENT_LOG'] ?? '')) events.subscribe((event) => console.log(JSON.stringify(event)));
 
+// TRAFFIC_DIR: where deploy/ops/traffic.sh keeps the monthly traffic limit; without it, none.
+const trafficDir = env['TRAFFIC_DIR'];
+const traffic = trafficDir ? { monitor: new FileTrafficMonitor(trafficDir), control: new FileTrafficControl(trafficDir) } : undefined;
+traffic?.monitor.start();
+
 const { app: server, startBackupSchedule } = composeApp({
   store,
   auth,
   security,
   events,
+  traffic,
   trustProxy: parseTrustProxy(env['TRUST_PROXY']),
   staticDir: path.join(root, 'dist', 'client'),
 });
@@ -58,6 +65,7 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.on(signal, () => {
     console.log(`${signal} received, shutting down`);
     stopBackups();
+    traffic?.monitor.stop();
     security.stop();
     server.close(() => process.exit(0));
     server.closeAllConnections();

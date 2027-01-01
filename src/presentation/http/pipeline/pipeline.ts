@@ -1,9 +1,10 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { exemptFromRateLimits } from '#application/access.ts';
+import { exemptFromRateLimits, isSignedInAdmin } from '#application/access.ts';
 import type { Caller } from '#application/caller.ts';
 import type { LoadProject } from '#application/project/load-project.ts';
 import type { WatchChanges } from '#application/project/watch-changes.ts';
 import type { ResolveCaller } from '#application/sign-in/resolve-caller.ts';
+import type { TrafficMonitor } from '#application/traffic/ports.ts';
 import type { Authenticator, RequestIdentity } from '../../sign-in/authenticator.ts';
 import { gate } from '../../sign-in/gate.ts';
 import type { RequestContext } from '../context.ts';
@@ -11,6 +12,7 @@ import type { HttpFailure } from '../errors.ts';
 import { sendJson } from '../respond.ts';
 import type { Router } from '../router.ts';
 import { clientAddress, trustFunction, type TrustProxy } from './client-address.ts';
+import { closedAnswers } from './closed.ts';
 import { setSecurityHeaders } from './security-headers.ts';
 import type { Refusal, Security } from './security.ts';
 import { staticFiles } from './static-files.ts';
@@ -30,6 +32,8 @@ export interface PipelineOptions {
   readonly trustProxy?: TrustProxy;
   /** The built client to serve, if any. */
   readonly staticDir?: string | undefined;
+  /** The monthly traffic limit: once reached, only signed-in administrators are let in. */
+  readonly traffic?: Pick<TrafficMonitor, 'closed' | 'onClosed'> | undefined;
   /** How to answer errors adapters throw that mean something (such as a change the store refused). */
   readonly describeError?: (error: unknown) => HttpFailure | undefined;
 }
@@ -49,6 +53,10 @@ const SIGN_IN_ROUTE = /^\/auth\/(login|password)(\/|$)/i;
 const HEALTH = /^\/health\/?$/i;
 const BOOTSTRAP = /^\/bootstrap\/?$/i;
 const EVENTS = /^\/events\/?$/i;
+// Past the traffic limit these still work for everyone, through the usual checks and limits:
+// signing in, GitHub's signed webhooks and the health check.
+const CLOSED_POSTS = /^\/api\/(auth\/login|integrations\/github\/webhook)\/?$/i;
+const CLOSED_HEALTH = /^\/api\/health\/?$/i;
 
 function header(req: IncomingMessage, name: string): string | undefined {
   const value = req.headers[name];
@@ -85,7 +93,8 @@ function claimedUser(req: IncomingMessage): string | null {
 }
 
 /**
- * Every request, in order: security headers; bans (for everyone); for static files, the per-IP limit
+ * Every request, in order: security headers; bans (for everyone); past the monthly traffic limit,
+ * the closed answers for everyone but signed-in administrators; for static files, the per-IP limit
  * (skipped when the session cookie is a signed-in administrator's, which is not counted as activity); then for
  * the API no-store, the health check, the cross-site check, identifying the caller, the per-IP and
  * per-user limits (skipped for a signed-in administrator) and the sign-in limit (never skipped), the
@@ -117,6 +126,18 @@ export function requestPipeline(options: PipelineOptions): (req: IncomingMessage
     },
   });
   const client = options.staticDir ? staticFiles(options.staticDir) : undefined;
+  const { traffic } = options;
+  const answerClosed = closedAnswers(options.staticDir);
+  // Answers still going out to anyone but an administrator, such as live updates and downloads:
+  // cut off when the limit is reached.
+  const open = new Set<ServerResponse>();
+  traffic?.onClosed(() => {
+    for (const res of open) res.destroy();
+  });
+  const hold = (res: ServerResponse) => {
+    open.add(res);
+    res.once('close', () => open.delete(res));
+  };
 
   async function liveUpdates(req: IncomingMessage, res: ServerResponse, state: Known, identity: RequestIdentity): Promise<void> {
     // A client that left while it was being identified would never send 'close' again.
@@ -182,6 +203,11 @@ export function requestPipeline(options: PipelineOptions): (req: IncomingMessage
     const identity = await authenticator.identify(req);
     state.identity = identity;
     state.unlimited = exemptFromRateLimits(identity.identity);
+    if (traffic && !isSignedInAdmin(identity.identity) && !(method === 'POST' && CLOSED_POSTS.test(`/api${path}`))) {
+      // The limit may have been reached while the caller was being identified.
+      if (traffic.closed()) return void res.destroy();
+      hold(res);
+    }
     if (security) {
       const limited =
         (state.unlimited ? null : (security.perIp(state.ip) ?? security.apiLimit(state.ip, method, identity.identity.member, options.signInEnabled()))) ??
@@ -219,6 +245,22 @@ export function requestPipeline(options: PipelineOptions): (req: IncomingMessage
       // Blocks apply to everyone at the address, before anyone is identified.
       const banned = security.blocked(ip);
       if (banned) return refuse(res, banned);
+    }
+    if (traffic?.closed()) {
+      // Only a session counts: an API token is refused even with an administrator's cookie.
+      const token = /^Bearer\s/i.test(header(req, 'authorization') ?? '');
+      const who = token ? null : await authenticator.sessionOnly(req);
+      if (!who || !isSignedInAdmin(who)) {
+        const health = (req.method === 'GET' || req.method === 'HEAD') && CLOSED_HEALTH.test(path);
+        const passes = req.method === 'POST' && CLOSED_POSTS.test(path);
+        if (!passes) {
+          const limited = security ? security.closedPage(ip) : null;
+          if (limited) return refuse(res, limited);
+          if (!health) return answerClosed(req, res, path, token);
+        }
+      }
+    }
+    if (security) {
       if (!isApi) {
         // Pages and assets: a signed-in administrator's session cookie exempts them from the per-IP limit.
         const who = await authenticator.sessionOnly(req);
@@ -230,6 +272,7 @@ export function requestPipeline(options: PipelineOptions): (req: IncomingMessage
       security.watch(res, ip, path, () => state.identity?.identity.invalidToken ?? false, () => state.unlimited);
     }
     if (isApi) return api(req, res, state, url.slice(4) || '/');
+    if (traffic && !state.unlimited) hold(res);
     if (client && (await client(req, res, path))) return;
     sendJson(res, 404, { error: 'Not found' });
   }

@@ -5,6 +5,7 @@ import { Socket } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import type { Caller } from '#application/caller.ts';
 import { ResolveCaller } from '#application/sign-in/resolve-caller.ts';
 import type { Member } from '#domain/types.ts';
@@ -18,6 +19,7 @@ import { Security } from '#presentation/http/pipeline/security.ts';
 import { staticFiles } from '#presentation/http/pipeline/static-files.ts';
 import { sendJson } from '#presentation/http/respond.ts';
 import { Router } from '#presentation/http/router.ts';
+import { MemoryTrafficMonitor } from '#infrastructure/memory/traffic.ts';
 
 const BO: Member = { id: 'm2', name: 'Bo', username: 'bo', email: '', color: '#0078d4', active: true };
 
@@ -487,5 +489,144 @@ describe('the request pipeline under pressure', () => {
     const { base } = await serve({ streamsTotal: 0 }, signedIn);
     const full = await fetch(`${base}/api/events`);
     assert.deepEqual([full.status, await full.json()], [503, { error: 'Too many live connections. Try again later.' }]);
+  });
+});
+
+describe('the request pipeline past the monthly traffic limit', () => {
+  const servers: http.Server[] = [];
+  const feed = new MemoryChangeFeed();
+  const publicDir = new URL('../../client/public/', import.meta.url);
+  const usage = (over: boolean) => ({ month: '2027-01', usedBytes: 21, limitBytes: 20, over, checkedAt: '2027-01-15T12:00:00Z' });
+
+  after(() => {
+    for (const server of servers) {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+
+  const nobody: Identity = { signInEnabled: true, member: null, isAdmin: false, via: 'none', token: null, invalidToken: false };
+  const member: Identity = { signInEnabled: true, member: BO, isAdmin: false, via: 'session', token: null, invalidToken: false };
+  const admin: Identity = { ...member, isAdmin: true };
+  // The cookie says who is asking; a bearer token acts as an administrator's API token.
+  const who = (req: http.IncomingMessage): Identity => {
+    if (req.headers.authorization) return { ...admin, via: 'token' };
+    if (req.headers.cookie === 'admin') return admin;
+    return req.headers.cookie === 'member' ? member : nobody;
+  };
+
+  async function serve(over = true, staticDir: string | null = fileURLToPath(publicDir)) {
+    const monitor = new MemoryTrafficMonitor(usage(over));
+    const security = new Security({ ban: { violations: 1, authFailures: 1000, notFound: 1000, windowMs: 60_000, durationMs: 60_000 } }, () => 0);
+    const handler = requestPipeline({
+      routes: () =>
+        new Router()
+          .add('POST', '/auth/login', async (_req, res) => sendJson(res, 200, { status: 'ok' }))
+          .add('POST', '/integrations/github/webhook', async (_req, res) => sendJson(res, 200, { received: true }))
+          .add('GET', '/things', async (_req, res) => sendJson(res, 200, { ok: true })),
+      authenticator: {
+        identify: async (req) => ({ identity: who(req), sessionToken: 'session' }),
+        stillSignedIn: async () => true,
+        sessionOnly: async (req) => who({ headers: { cookie: req.headers.cookie } } as http.IncomingMessage),
+      },
+      signInEnabled: () => true,
+      resolveCaller: new ResolveCaller({ team: { all: async () => [], findById: async () => undefined } }),
+      loadProject: { execute: async () => ({ db: emptyDatabase(), serverTime: '' }) },
+      watchChanges: { execute: (listener) => ({ version: 1, stop: feed.subscribe(listener) }) },
+      security,
+      trustProxy: 1,
+      staticDir: staticDir ?? undefined,
+      traffic: monitor,
+    });
+    const server = http.createServer(handler);
+    servers.push(server);
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const address = server.address();
+    assert.ok(address && typeof address === 'object');
+    const base = `http://127.0.0.1:${address.port}`;
+    const call = (p: string, options: { method?: string; cookie?: string; ip?: string; token?: boolean } = {}) =>
+      fetch(`${base}${p}`, {
+        method: options.method ?? 'GET',
+        headers: {
+          'X-Forwarded-For': options.ip ?? '192.0.2.50',
+          ...(options.cookie ? { Cookie: options.cookie } : {}),
+          ...(options.token ? { Authorization: 'Bearer boards_token' } : {}),
+        },
+      });
+    return { base, call, monitor, security };
+  }
+
+  it('lets in only administrators signed in with a session', async () => {
+    const { call } = await serve();
+    assert.equal((await call('/api/things', { cookie: 'admin' })).status, 200);
+    for (const options of [{}, { cookie: 'member' }, { token: true }, { token: true, cookie: 'admin' }]) {
+      const res = await call('/api/things', options);
+      const body = (await res.json()) as { error: string; code: string };
+      assert.deepEqual([res.status, body.code], [503, 'traffic_limit'], JSON.stringify(options));
+      assert.equal(res.headers.get('cache-control'), 'no-store');
+      assert.equal(/API tokens are refused/.test(body.error), 'token' in options);
+    }
+    assert.equal((await call('/api/bootstrap', { cookie: 'member' })).status, 503);
+    assert.equal((await call('/api/auth/password', { method: 'POST' })).status, 503);
+  });
+
+  it('still takes sign-ins, webhooks and health checks', async () => {
+    const { call } = await serve();
+    for (const p of ['/api/auth/login', '/API/auth/login', '/api/integrations/github/webhook']) assert.equal((await call(p, { method: 'POST' })).status, 200, p);
+    const health = await call('/api/health');
+    assert.deepEqual([health.status, await health.json()], [200, { status: 'ok' }]);
+  });
+
+  it('answers pages with one small sign-in page', async () => {
+    const { call } = await serve();
+    const page = await call('/boards/sprint');
+    assert.deepEqual([page.status, page.headers.get('cache-control')], [503, 'no-store']);
+    const html = await page.text();
+    assert.match(html, /<form/);
+    assert.match(html, /src="\/closed\.js"/);
+    const script = await call('/closed.js');
+    assert.equal(script.status, 200);
+    assert.ok(Buffer.byteLength(html) + Buffer.byteLength(await script.text()) < 4096);
+    assert.equal((await call('/assets/index.js')).status, 503);
+    assert.equal((await call('/', { method: 'HEAD' })).status, 503);
+    const plain = await serve(true, null);
+    const text = await plain.call('/');
+    assert.deepEqual([text.status, text.headers.get('content-type')], [503, 'text/plain; charset=utf-8']);
+  });
+
+  it('limits an address without ever blocking it, so an administrator there can still sign in', async () => {
+    const { call, security } = await serve();
+    for (let i = 0; i < 20; i++) assert.equal((await call('/')).status, 503);
+    for (let i = 0; i < 10; i++) {
+      const limited = await call('/');
+      assert.deepEqual([limited.status, limited.headers.get('retry-after')], [429, '3']);
+    }
+    assert.equal((await call('/api/health')).status, 429);
+    assert.equal(security.isBanned('192.0.2.50'), false);
+    assert.equal((await call('/api/auth/login', { method: 'POST' })).status, 200);
+    assert.equal((await call('/api/things', { cookie: 'admin' })).status, 200);
+    assert.equal((await call('/', { ip: '192.0.2.51' })).status, 503);
+  });
+
+  it('closes live updates for everyone but administrators when the limit is reached', async () => {
+    const { call, monitor } = await serve(false);
+    const streamOf = async (cookie: string) => {
+      const reader = (await call('/api/events', { cookie })).body?.getReader();
+      assert.ok(reader);
+      await reader.read(); // hello
+      return reader;
+    };
+    const forMember = await streamOf('member');
+    const forAdmin = await streamOf('admin');
+    const memberEnds = forMember.read().then(
+      (chunk) => chunk.done,
+      () => true,
+    );
+    monitor.set(usage(true));
+    assert.equal(await memberEnds, true);
+    feed.emit({ version: 2 });
+    const next = await forAdmin.read();
+    assert.match(new TextDecoder().decode(next.value), /"version":2/);
+    await forAdmin.cancel();
   });
 });
