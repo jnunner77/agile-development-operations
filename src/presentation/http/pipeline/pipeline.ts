@@ -12,7 +12,7 @@ import type { HttpFailure } from '../errors.ts';
 import { sendJson } from '../respond.ts';
 import type { Router } from '../router.ts';
 import { clientAddress, trustFunction, type TrustProxy } from './client-address.ts';
-import { closedAnswers } from './closed.ts';
+import { closedAnswers, closedCount } from './closed.ts';
 import { setSecurityHeaders } from './security-headers.ts';
 import type { Refusal, Security } from './security.ts';
 import { staticFiles } from './static-files.ts';
@@ -54,8 +54,9 @@ const HEALTH = /^\/health\/?$/i;
 const BOOTSTRAP = /^\/bootstrap\/?$/i;
 const EVENTS = /^\/events\/?$/i;
 // Past the traffic limit these still work for everyone, through the usual checks and limits:
-// signing in, GitHub's signed webhooks and the health check.
-const CLOSED_POSTS = /^\/api\/(auth\/login|integrations\/github\/webhook)\/?$/i;
+// signing in and out, changing your own password (so an administrator whose password has expired or
+// is temporary can get in), GitHub's signed webhooks and the health check.
+const CLOSED_POSTS = /^\/api\/(auth\/(login|password|logout)|integrations\/github\/webhook)\/?$/i;
 const CLOSED_HEALTH = /^\/api\/health\/?$/i;
 
 function header(req: IncomingMessage, name: string): string | undefined {
@@ -254,7 +255,7 @@ export function requestPipeline(options: PipelineOptions): (req: IncomingMessage
         const health = (req.method === 'GET' || req.method === 'HEAD') && CLOSED_HEALTH.test(path);
         const passes = req.method === 'POST' && CLOSED_POSTS.test(path);
         if (!passes) {
-          const limited = security ? security.closedPage(ip) : null;
+          const limited = security ? security.closedPage(ip, closedCount(req.method ?? 'GET', path)) : null;
           if (limited) return refuse(res, limited);
           if (!health) return answerClosed(req, res, path, token);
         }

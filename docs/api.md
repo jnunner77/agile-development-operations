@@ -25,7 +25,8 @@ auth=(-H "Authorization: Bearer $BOARDS_TOKEN" -H "Content-Type: application/jso
   reached, so API tokens are refused. An administrator can lift it in Project settings → Traffic."
   That includes an administrator's tokens and the one Claude uses, so no work items can be created
   or updated with a token until it is lifted or the month ends. Only `/api/health`,
-  `POST /api/auth/login` and signed GitHub webhooks answer as usual.
+  `POST /api/auth/login`, `/api/auth/password` and `/api/auth/logout` (signing in and out, and
+  changing your own password) and signed GitHub webhooks answer as usual.
 
 ## Reading
 

@@ -28,7 +28,7 @@ export interface SecurityOptions {
   streamsPerUser: number;
   streamsPerIp: number;
   streamsTotal: number;
-  /** Past the monthly traffic limit: what each IP gets of the sign-in page and the refusals. */
+  /** Past the monthly traffic limit: what each IP gets of the sign-in page, of its script and of the other refusals, counted apart. */
   closed: Limit;
   /** Password checks running at once across all clients (each uses ~16 MB and real CPU). */
   hashConcurrency: number;
@@ -310,12 +310,14 @@ export class Security {
   }
 
   /**
-   * The limit on what an address gets while the server is past its traffic limit. Going over it
-   * never counts towards a block, which would also turn away administrators at the address.
+   * The limit on what an address gets while the server is past its traffic limit, counted apart for
+   * the sign-in page, its script and everything else, so that a tab that keeps retrying can't use up
+   * the page's. Going over it never counts towards a block, which would also turn away
+   * administrators at the address.
    */
-  closedPage(ip: string): Refusal | null {
+  closedPage(ip: string, what: 'page' | 'script' | 'other'): Refusal | null {
     if (this.trusted(ip)) return null;
-    const r = this.closedBucket.take(ip);
+    const r = this.closedBucket.take(`${what}:${ip}`);
     return r.ok ? null : tooMany(r.retryAfterMs);
   }
 

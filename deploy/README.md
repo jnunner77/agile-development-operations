@@ -156,8 +156,8 @@ Until the 1st of the next month (US Pacific time), or until an administrator lif
 
 - **Boards** lets in only administrators signed in through the browser. Everyone else, signed in or
   not, gets a `503`, and signed-out visitors get a small page with a sign-in form instead of the
-  app. Live updates and downloads that other people had open are closed. Signing in, signed GitHub
-  webhooks and `/api/health` still work.
+  app. Live updates and downloads that other people had open are closed. Signing in and out,
+  changing an expired or temporary password, signed GitHub webhooks and `/api/health` still work.
 - **API tokens are refused**, an administrator's too, including the one Claude uses. Scripts and
   Claude sessions can't create or update work items until the limit is lifted or the month ends.
 - **The binder** does the same, for its own administrators.
@@ -176,20 +176,18 @@ sudo ~/agile-development-operations/deploy/ops/traffic.sh --status
 sudo ~/agile-development-operations/deploy/ops/traffic.sh --lift
 ```
 
-> **An administrator whose password has expired, or is still a temporary one, can't get in past
-> the limit**, because changing the password isn't open then. Lift the cutoff on the VM (above),
-> sign in and change it.
-
 **This is not a maximum bill.** It slows the cost down; it doesn't stop it. At the North America
 rate of about $0.12 a GiB, reaching 20 GiB costs about $2.28 (the first GB is free), more for dearer
 destinations. Past that, each further 100 GiB would be about $12, and each lift allows about $2.40
 more. Outgoing traffic that isn't counted (copies and pulls, price lookups, SSH) is extra, and
 should be small.
 
-Past the limit, one address can load the sign-in page about 20 times a minute. Many addresses each
-get that allowance, so the total has no bound. Nor are refusals bounded, even for one address: every
-request still gets a small answer (a `503`, `429` or `403`), as do BC roads' `503`, redirects and TLS
-handshakes. Someone flooding the server can also use up the limit and so close the sites.
+Past the limit, one address can load the sign-in page about 20 times a minute. Other requests have
+their own allowance of 20 a minute, after which they get a shorter refusal that still costs a
+little. Many addresses each get that allowance, so the total has no bound. Nor are refusals bounded,
+even for one address: every request still gets a small answer (a `503`, `429` or `403`), as do BC
+roads' `503`, redirects and TLS handshakes. Someone flooding the server can also use up the limit
+and so close the sites.
 
 **To stop all web traffic by hand in an attack**, from your own computer or Cloud Shell. Every site,
 and your own access to them, is down until you start the VM again:

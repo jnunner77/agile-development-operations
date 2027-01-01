@@ -24,6 +24,17 @@ function send(req: IncomingMessage, res: ServerResponse, status: number, type: s
   res.end(req.method === 'HEAD' ? undefined : body);
 }
 
+export type ClosedCount = 'page' | 'script' | 'other';
+
+/** Which allowance a turned-away request uses, so a tab that keeps retrying can't use up the sign-in page's. */
+export function closedCount(method: string, path: string): ClosedCount {
+  if (method !== 'GET' && method !== 'HEAD') return 'other';
+  if (path === '/closed.js') return 'script';
+  const at = path.toLowerCase();
+  if (at === '/api' || at.startsWith('/api/')) return 'other';
+  return /\.(?!html$)[a-z0-9]+$/.test(at) ? 'other' : 'page';
+}
+
 /** Answers requests the closed server turns away; `closed.html` and `closed.js` come from the built client. */
 export function closedAnswers(staticDir: string | undefined): (req: IncomingMessage, res: ServerResponse, urlPath: string, token: boolean) => void {
   const page = load(staticDir, 'closed.html');

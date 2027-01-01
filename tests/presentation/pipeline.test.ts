@@ -14,6 +14,7 @@ import { emptyDatabase } from '#infrastructure/json-store/schema.ts';
 import { MemoryChangeFeed } from '#infrastructure/memory/change-feed.ts';
 import type { RequestContext } from '#presentation/http/context.ts';
 import { clientAddress, trustFunction } from '#presentation/http/pipeline/client-address.ts';
+import { closedCount } from '#presentation/http/pipeline/closed.ts';
 import { requestPipeline } from '#presentation/http/pipeline/pipeline.ts';
 import { Security } from '#presentation/http/pipeline/security.ts';
 import { staticFiles } from '#presentation/http/pipeline/static-files.ts';
@@ -522,6 +523,8 @@ describe('the request pipeline past the monthly traffic limit', () => {
       routes: () =>
         new Router()
           .add('POST', '/auth/login', async (_req, res) => sendJson(res, 200, { status: 'ok' }))
+          .add('POST', '/auth/password', async (_req, res) => sendJson(res, 200, { status: 'ok' }))
+          .add('POST', '/auth/logout', async (_req, res) => sendJson(res, 200, { status: 'ok' }))
           .add('POST', '/integrations/github/webhook', async (_req, res) => sendJson(res, 200, { received: true }))
           .add('GET', '/things', async (_req, res) => sendJson(res, 200, { ok: true })),
       authenticator: {
@@ -567,12 +570,11 @@ describe('the request pipeline past the monthly traffic limit', () => {
       assert.equal(/API tokens are refused/.test(body.error), 'token' in options);
     }
     assert.equal((await call('/api/bootstrap', { cookie: 'member' })).status, 503);
-    assert.equal((await call('/api/auth/password', { method: 'POST' })).status, 503);
   });
 
-  it('still takes sign-ins, webhooks and health checks', async () => {
+  it('still takes sign-ins and sign-outs, password changes, webhooks and health checks', async () => {
     const { call } = await serve();
-    for (const p of ['/api/auth/login', '/API/auth/login', '/api/integrations/github/webhook']) assert.equal((await call(p, { method: 'POST' })).status, 200, p);
+    for (const p of ['/api/auth/login', '/API/auth/login', '/api/auth/password', '/api/auth/logout', '/api/integrations/github/webhook']) assert.equal((await call(p, { method: 'POST' })).status, 200, p);
     const health = await call('/api/health');
     assert.deepEqual([health.status, await health.json()], [200, { status: 'ok' }]);
   });
@@ -601,11 +603,37 @@ describe('the request pipeline past the monthly traffic limit', () => {
       const limited = await call('/');
       assert.deepEqual([limited.status, limited.headers.get('retry-after')], [429, '3']);
     }
+    assert.equal((await call('/api/things')).status, 503);
+    assert.equal((await call('/api/health')).status, 200);
+    for (let i = 0; i < 18; i++) assert.equal((await call('/api/things')).status, 503);
+    assert.equal((await call('/api/things')).status, 429);
     assert.equal((await call('/api/health')).status, 429);
     assert.equal(security.isBanned('192.0.2.50'), false);
     assert.equal((await call('/api/auth/login', { method: 'POST' })).status, 200);
     assert.equal((await call('/api/things', { cookie: 'admin' })).status, 200);
     assert.equal((await call('/', { ip: '192.0.2.51' })).status, 503);
+  });
+
+  it('keeps the sign-in page loading for an address that keeps asking for other things', async () => {
+    const { call } = await serve();
+    for (const [ip, used] of [['192.0.2.60', ['/api/things']], ['192.0.2.61', ['/assets/index.js', '/app.css']]] as const) {
+      const statuses = new Set<number>();
+      for (let i = 0; i < 30; i++) statuses.add((await call(used[i % used.length] ?? '', { ip, method: i % 3 ? 'GET' : 'HEAD' })).status);
+      assert.deepEqual([...statuses].sort(), [429, 503], ip);
+      for (let i = 0; i < 20; i++) {
+        assert.equal((await call('/', { ip })).status, 503, ip);
+        assert.equal((await call('/closed.js', { ip })).status, 200, ip);
+      }
+      assert.equal((await call('/', { ip })).status, 429, ip);
+      assert.equal((await call('/closed.js', { ip })).status, 429, ip);
+    }
+  });
+
+  it('counts only what could be a page against the sign-in page', () => {
+    for (const p of ['/', '/boards/sprint', '/closed.html', '/items/1.5/edit']) assert.equal(closedCount('GET', p), 'page', p);
+    assert.equal(closedCount('HEAD', '/closed.js'), 'script');
+    for (const p of ['/api', '/API/events', '/favicon.ico', '/assets/index-a.JS']) assert.equal(closedCount('GET', p), 'other', p);
+    assert.equal(closedCount('POST', '/'), 'other');
   });
 
   it('closes live updates for everyone but administrators when the limit is reached', async () => {
