@@ -90,7 +90,7 @@ used_so_far() { # month -> bytes counted in it
 }
 
 # Adds what was sent since the last count to this month's figure, into USED.
-count() { # month
+count() {
   local now boot last last_boot delta
   ensure_rules || { error "couldn't set up the counting rules (iptables)"; return 1; }
   now=$(iptables -w -t mangle -nvxL "$CHAIN" | awk 'NR > 2 { s += $2 } END { printf "%.0f", s }') ||
@@ -112,10 +112,10 @@ count() { # month
 
 # ---- settings and the decision -----------------------------------------------------------------
 setting() { # key pattern
-  local file="$DIR/control/settings"
-  # The container writes this folder: only an ordinary file is read, and only a little of it.
-  [ -f "$file" ] && [ ! -L "$file" ] || return 0
-  head -c 4096 "$file" | sed -n "s/^$1=\($2\)\$/\1/p" | tail -1
+  # The container writes this folder and could swap the file at any moment, so the checks are made
+  # by the open itself: a link isn't followed, a pipe isn't waited for, and only a little is read.
+  timeout 5 dd if="$DIR/control/settings" iflag=nofollow,nonblock bs=4096 count=1 2>/dev/null |
+    sed -n "s/^$1=\($2\)\$/\1/p" | tail -1
 }
 
 read_settings() {
@@ -190,18 +190,22 @@ locked() { # command args...: one change of the state at a time
   return $status
 }
 
-# One count and decision. When counting fails, the figure and its time stay as they were (so they
-# show as old), and settings changed meanwhile still apply.
+# One count and decision. When counting fails, the month, figure and time stay as they were (so they
+# show as old, and a new month doesn't let everyone in), and settings changed meanwhile still apply.
 tick() { # [set-used-bytes] [lift]
   local month checked counted=0
   prepare || return 1
   month=$(month_now)
   USED=$(used_so_far "$month")
   checked=$(published checkedAt)
-  if count "$month"; then
+  if count; then
     counted=1
     checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)
     LAST_ERROR=""
+  elif [ -z "${1:-}" ] && [[ "$(published month)" =~ ^[0-9]{4}-[0-9]{2}$ ]]; then
+    # A figure set by hand is this month's; otherwise the month only changes after a count.
+    month=$(published month)
+    USED=$(used_so_far "$month")
   fi
   [ -z "${1:-}" ] || USED=$1
   read_settings

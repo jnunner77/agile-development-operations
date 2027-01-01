@@ -220,6 +220,38 @@ describe('deploy/ops/traffic.sh', { skip: process.platform !== 'linux' && 'needs
     assert.equal(vm.over(), false);
   });
 
+  it('keeps the last decision into a new month until it can count again', () => {
+    const vm = server();
+    vm.run('--set-used', '21');
+    const before = vm.usage();
+    writeFileSync(join(vm.stubs, 'iptables-broken'), '');
+    vm.set('month', '2027-02');
+    assert.equal(vm.run('--once').status, 1);
+    assert.deepEqual([vm.usage(), vm.over()], [before, true]);
+    // Settings changed meanwhile still apply: a higher limit, then a lift.
+    vm.settings('limit_gib=30\n');
+    vm.run('--once');
+    assert.deepEqual([vm.usage().month, vm.usage().usedBytes, vm.usage().over, vm.over()], ['2027-01', 21 * GIB, false, false]);
+    vm.settings('limit_gib=20\n');
+    vm.run('--once');
+    assert.equal(vm.over(), true);
+    vm.run('--lift');
+    assert.deepEqual([vm.usage().month, vm.usage().limitBytes, vm.over()], ['2027-01', 41 * GIB, false]);
+    rmSync(join(vm.stubs, 'iptables-broken'));
+    vm.run('--once');
+    assert.deepEqual([vm.usage().month, vm.usage().usedBytes, vm.usage().limitBytes], ['2027-02', 0, 20 * GIB]);
+  });
+
+  it('does not wait on a pipe put where the settings are', () => {
+    const vm = server();
+    mkdirSync(vm.file('control'), { recursive: true });
+    assert.equal(spawnSync('mkfifo', [vm.file('control/settings')]).status, 0);
+    const started = Date.now();
+    assert.equal(vm.run('--once').status, 0);
+    assert.ok(Date.now() - started < 4000);
+    assert.equal(vm.usage().limitBytes, 20 * GIB);
+  });
+
   it('sets a starting figure, and reports it', () => {
     const vm = server();
     vm.run('--set-used', '3.5');

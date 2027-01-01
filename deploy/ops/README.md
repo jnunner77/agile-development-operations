@@ -362,7 +362,9 @@ One or two failed checks in a row stay quiet. The third is reported with git's e
 `install.sh` also installs **`nunner-traffic`**, a service that runs `deploy/ops/traffic.sh --loop`
 as root. Every 10 seconds it adds up what left the server from ports 80 and 443 (two `iptables`
 rules that only count; nothing is ever dropped), adds 5% for packet headers, and keeps the month's
-total (US Pacific time) in `/var/lib/nunner-traffic/`, across restarts. Past the limit (20 GiB
+total (US Pacific time) in `/var/lib/nunner-traffic/`, across restarts. It runs as root from this
+checkout, which updates itself, so whoever can merge to `main` or write to the checkout can run code
+as root, which the `docker` group the nightly job uses already allows. Past the limit (20 GiB
 unless changed) only administrators are let in and API tokens are refused; what that means, what it
 can still cost (there is no maximum) and how to manage it is in
 [the deployment guide](../README.md#monthly-traffic-limit).
@@ -372,8 +374,9 @@ can still cost (there is no maximum) and how to manage it is in
 - The nightly report has a line such as `traffic: 3.2 of 20 GiB this month`, with
   `only administrators are let in` past the limit. Figures more than 10 minutes old are a
   **PROBLEM**; none at all is a **NEEDS YOU** to run `install.sh`.
-- If counting stops, the last decision stands: open sites stay open until the service is running
-  again (systemd restarts it after 10 seconds).
+- If counting stops, the last decision stands, also past the 1st of the month: open sites stay open,
+  and closed ones stay closed until counting works again or an administrator lifts the cutoff
+  (systemd restarts a stopped service after 10 seconds).
 - After an update to the script, the service restarts itself with the new version.
 
 | Command (on the VM, in `~/agile-development-operations`) | |
