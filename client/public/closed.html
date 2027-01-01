@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Closed for now</title>
+<style>
+:root{color-scheme:light dark}
+body{font:16px/1.5 system-ui,sans-serif;max-width:22rem;margin:0 auto;padding:2rem 1rem}
+h1{font-size:1.25rem}
+label{display:block;margin:.75rem 0}
+fieldset{border:0;margin:0;padding:0}
+input,button{box-sizing:border-box;width:100%;font:inherit;padding:.6rem;border:1px solid #888;border-radius:4px}
+button{background:#0078d4;border-color:#0078d4;color:#fff}
+</style>
+</head>
+<body>
+<h1>Closed for now</h1>
+<p>This month's traffic limit has been reached. The sites normally reopen on the 1st (Pacific time), or sooner if an administrator lifts the limit.</p>
+<p>Only administrators can sign in until then.</p>
+<form id="form">
+<label>Username <input id="username" autocomplete="username" autocapitalize="none" required></label>
+<label>Password <input id="password" type="password" autocomplete="current-password" required></label>
+<fieldset id="change" hidden disabled>
+<label>New password <input id="new" type="password" autocomplete="new-password" required></label>
+<label>New password again <input id="again" type="password" autocomplete="new-password" required></label>
+</fieldset>
+<button id="submit">Sign in</button>
+</form>
+<p id="message" role="alert"></p>
+<script src="/closed.js"></script>
+</body>
+</html>

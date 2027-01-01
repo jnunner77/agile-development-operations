@@ -29,8 +29,10 @@ export function httpFailure(error: AppError): HttpFailure {
       if (error.field === 'username') return { status: 400, message: `Username must be ${error.max} characters or fewer` };
       return { status: 400, message: `${label(error.field)} must be at most ${error.max} characters` };
     case 'NUMBER_OUT_OF_RANGE':
+      if (error.field === 'limitGib') return { status: 400, message: `The limit must be between ${error.min} and ${error.max} GiB` };
       return { status: 400, message: `${label(error.field)} must be between ${error.min} and ${error.max}` };
     case 'NOT_AN_INTEGER':
+      if (error.field === 'limitGib') return { status: 400, message: 'The limit must be a whole number of GiB' };
       return { status: 400, message: `${label(error.field)} must be a whole number` };
     case 'INVALID_DATE':
       return { status: 400, message: `${label(error.field)}: Expected a date in YYYY-MM-DD format` };
@@ -196,6 +198,12 @@ export function httpFailure(error: AppError): HttpFailure {
       return { status: 400, message: 'Payload must be JSON (set the webhook content type to application/json)' };
     case 'PAYLOAD_INVALID':
       return { status: 400, message: `Unexpected "${error.event}" payload: ${error.reason}` };
+
+    // Monthly traffic limit
+    case 'TRAFFIC_NOT_COUNTED':
+      return { status: 409, message: 'This server does not count traffic' };
+    case 'TRAFFIC_NOT_OVER':
+      return { status: 409, message: 'The limit has not been reached, so there is nothing to lift' };
 
     case 'ADMIN_ONLY':
       return {

@@ -28,6 +28,8 @@ export interface SecurityOptions {
   streamsPerUser: number;
   streamsPerIp: number;
   streamsTotal: number;
+  /** Past the monthly traffic limit: what each IP gets of the sign-in page, of its script and of the other refusals, counted apart. */
+  closed: Limit;
   /** Password checks running at once across all clients (each uses ~16 MB and real CPU). */
   hashConcurrency: number;
   /** Temporary bans: an IP that trips limits this often in the window is blocked. */
@@ -45,6 +47,7 @@ export const DEFAULT_SECURITY: SecurityOptions = {
   mutations: { burst: 100, perMinute: 240 },
   signIn: { burst: 5, perMinute: 5 },
   heavy: { burst: 5, perMinute: 1 },
+  closed: { burst: 20, perMinute: 20 },
   streamsPerUser: 10,
   streamsPerIp: 50,
   streamsTotal: 500,
@@ -216,6 +219,7 @@ export class Security {
   private readonly mutationBucket: TokenBucket;
   private readonly signInBucket: TokenBucket;
   private readonly heavyBucket: TokenBucket;
+  private readonly closedBucket: TokenBucket;
   private readonly violations: EventCounter;
   private readonly authFailures: EventCounter;
   private readonly notFounds: EventCounter;
@@ -237,6 +241,7 @@ export class Security {
     this.mutationBucket = bucket(o.mutations);
     this.signInBucket = bucket(o.signIn);
     this.heavyBucket = bucket(o.heavy);
+    this.closedBucket = bucket(o.closed);
     this.violations = new EventCounter(o.ban.windowMs, o.maxTrackedKeys, now);
     this.authFailures = new EventCounter(o.ban.windowMs, o.maxTrackedKeys, now);
     this.notFounds = new EventCounter(o.ban.windowMs, o.maxTrackedKeys, now);
@@ -254,7 +259,7 @@ export class Security {
   }
 
   sweep() {
-    for (const b of [this.ipBucket, this.anonBucket, this.userBucket, this.mutationBucket, this.signInBucket, this.heavyBucket]) b.sweep();
+    for (const b of [this.ipBucket, this.anonBucket, this.userBucket, this.mutationBucket, this.signInBucket, this.heavyBucket, this.closedBucket]) b.sweep();
     for (const c of [this.violations, this.authFailures, this.notFounds]) c.sweep();
     const now = this.now();
     for (const [ip, until] of this.bans) if (until <= now) this.bans.delete(ip);
@@ -302,6 +307,18 @@ export class Security {
   /** The per-IP limit, skipped for a signed-in administrator. */
   perIp(ip: string): Refusal | null {
     return this.check(this.ipBucket, ip, ip);
+  }
+
+  /**
+   * The limit on what an address gets while the server is past its traffic limit, counted apart for
+   * the sign-in page, its script and everything else, so that a tab that keeps retrying can't use up
+   * the page's. Going over it never counts towards a block, which would also turn away
+   * administrators at the address.
+   */
+  closedPage(ip: string, what: 'page' | 'script' | 'other'): Refusal | null {
+    if (this.trusted(ip)) return null;
+    const r = this.closedBucket.take(`${what}:${ip}`);
+    return r.ok ? null : tooMany(r.retryAfterMs);
   }
 
   /**

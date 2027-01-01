@@ -63,5 +63,17 @@ binder.{$DOMAIN} {
 # unaffected. See "Hosting more apps" in deploy/README.md.
 roads.{$DOMAIN} {
 	import protect
+
+	# Past the monthly traffic limit (deploy/ops/traffic.sh). /api/health keeps answering:
+	# nightly.sh checks it, and rolls an update back when it fails.
+	@trafficOver {
+		file {
+			root /traffic
+			try_files /over
+		}
+		not path /api/health
+	}
+	respond @trafficOver "Closed for now: this server has reached its monthly traffic limit." 503
+
 	reverse_proxy roads:4200
 }

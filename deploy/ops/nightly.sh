@@ -6,7 +6,8 @@
 #   3. update each app to its latest main, but only when it changed (once a week also refresh
 #      base images); a new version that doesn't come up healthy is rolled back
 #   4. clean up old Docker images and build cache so the 30 GB disk doesn't fill
-#   5. check the sites over HTTPS, certificates, disk, swap and the binder's own checks
+#   5. check the sites over HTTPS, certificates, disk, swap, the binder's own checks and that
+#      traffic is being counted (deploy/ops/traffic.sh)
 #   6. report to healthchecks.io (HC_PING_KEY), which emails when something needs you
 # Installed by deploy/ops/install.sh as the nunner-ops timer. Run it by hand any time:
 #   sudo systemctl start nunner-ops        # or: deploy/ops/nightly.sh
@@ -291,6 +292,31 @@ binder_status() { # dir
   done <<<"$text"
 }
 
+# What deploy/ops/traffic.sh has counted. Passing the limit is emailed by that script itself.
+traffic_status() {
+  local file="${NUNNER_TRAFFIC_DIR:-/var/lib/nunner-traffic}/state/usage.json" used limit checked at text
+  if [ ! -f "$file" ]; then
+    attention "traffic: nothing is counted yet; run deploy/ops/install.sh in $BOARDS_DIR"
+    return
+  fi
+  # traffic.sh counts IPv4 only, which is all this server has unless someone adds IPv6 to it.
+  # Public addresses start with 2 or 3; Docker's private ones (fd..) don't matter here.
+  if ip -6 -o addr show scope global 2>/dev/null | awk '$4 ~ /^[23]/ { found = 1 } END { exit !found }'; then
+    attention "traffic: this server has a public IPv6 address, and what it sends over IPv6 isn't counted towards the monthly limit (see Monthly traffic limit in deploy/ops/README.md)"
+  fi
+  used=$(sed -n 's/.*"usedBytes":\([0-9]*\).*/\1/p' "$file")
+  limit=$(sed -n 's/.*"limitBytes":\([0-9]*\).*/\1/p' "$file")
+  checked=$(sed -n 's/.*"checkedAt":"\([0-9A-Za-z:.-]*\)".*/\1/p' "$file")
+  at=$(date -d "$checked" +%s 2>/dev/null) || at=0
+  if [ -z "$checked" ] || [ $(($(date +%s) - at)) -gt 600 ]; then
+    problem "traffic: not counted since ${checked:-never}; check systemctl status nunner-traffic"
+    return
+  fi
+  text=$(awk -v u="$used" -v l="$limit" 'BEGIN { g = 1073741824; printf "%.1f of %g GiB this month", u / g, int(l / g * 10 + 0.5) / 10 }')
+  grep -q '"over":true' "$file" && text="$text, only administrators are let in"
+  done_ "traffic: $text"
+}
+
 checks() {
   local name dir service host days used app
   for app in "${APPS[@]}"; do
@@ -302,6 +328,7 @@ checks() {
     elif [ "$days" -lt 14 ]; then problem "$name: the certificate for $host expires in $days days (Caddy renews at 30; check docker compose logs caddy)"; fi
   done
   [ -d "$BINDER_DIR/.git" ] && binder_status "$BINDER_DIR" </dev/null
+  traffic_status
 
   used=$(df -P / | awk 'NR == 2 {print int($5)}')
   if [ "$used" -ge "${DISK_ALERT_PERCENT:-85}" ]; then problem "disk: $used% used ($(disk_free_mb) MB free)"

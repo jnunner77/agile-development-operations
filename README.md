@@ -35,6 +35,7 @@ Start empty instead with `SEED=empty npm start`, or use **Project settings → S
 | `AUTH_DISABLED` | _(unset)_ | Set to `1` to force sign-in off (recovery if every administrator is locked out) |
 | `SECURITY_ALLOWLIST` | _(unset)_ | Comma-separated IPs or IPv4 ranges never rate limited or blocked (e.g. an office's shared address) |
 | `TRUST_PROXY` | _(unset)_ | Set when running behind a reverse proxy (e.g. `1` for one hop) so HTTPS is detected and sign-in cookies are marked Secure |
+| `TRAFFIC_DIR` | _(unset)_ | Where `deploy/ops` keeps the monthly traffic limit (see *Monthly traffic limit*); unset, there is none |
 
 ## Deploying
 
@@ -130,6 +131,13 @@ Off by default, so the app works as before with a "who am I" picker. To turn it 
 
 Use HTTPS (for example behind a reverse proxy) if the app is reachable beyond your own machine;
 otherwise passwords travel over the network unencrypted.
+
+### Monthly traffic limit
+On a server set up with [`deploy/ops`](deploy/ops/README.md#monthly-traffic-limit), the web traffic
+sent each month is counted, and past a limit (20 GiB) only administrators are let in; everyone else
+gets a small sign-in page, and API tokens are refused. **Project settings → Traffic**, for signed-in
+administrators, shows the usage, changes the limit and lifts the cutoff. Traffic past the limit still
+costs money and there is no maximum bill ([details](deploy/README.md#monthly-traffic-limit)).
 
 ### Development links (GitHub)
 - Connect a GitHub repository in **Project settings → Integrations** (administrators): create a

@@ -6,6 +6,8 @@
 #     change to its main (nightly.sh --watch); WATCH_MAIN=off turns it off
 #   - nunner-reboot.timer: at 04:15, reboots only if security updates need it (before the
 #     binder's 05:00 price run; the apps start again on their own)
+#   - nunner-traffic.service: deploy/ops/traffic.sh --loop (as root), counting the web traffic the
+#     server sends against the monthly limit
 #   - unattended-upgrades for Debian security updates, journald capped at 200 MB
 #   - removes the old crontab backup lines (the nightly job does them now)
 # Settings live in ~/.config/nunner-ops.env. Pass them the first time, e.g.
@@ -26,8 +28,10 @@ fi
 
 if [ "${1:-}" = --remove ]; then
   sudo systemctl disable --now nunner-ops.timer nunner-watch.timer nunner-reboot.timer 2>/dev/null || true
-  sudo rm -f /etc/systemd/system/nunner-{ops,watch,reboot}.{service,timer}
+  sudo systemctl disable --now nunner-traffic.service 2>/dev/null || true
+  sudo rm -f /etc/systemd/system/nunner-{ops,watch,reboot}.{service,timer} /etc/systemd/system/nunner-traffic.service
   sudo systemctl daemon-reload
+  sudo "$REPO/deploy/ops/traffic.sh" --remove
   echo "Removed the timers. Settings are still in $CONFIG; unattended-upgrades stays on."
   echo "Put the nightly backups back in crontab if you want them (deploy/README.md, Day-to-day)."
   exit 0
@@ -36,6 +40,8 @@ fi
 for cmd in docker git curl openssl flock numfmt systemctl; do
   command -v "$cmd" >/dev/null || { echo "Missing $cmd; install it first." >&2; exit 1; }
 done
+# The traffic limit counts with iptables, which only root can run.
+sudo iptables -V >/dev/null || { echo "Missing iptables; install it first." >&2; exit 1; }
 id -nG | grep -qw docker || { echo "$ME isn't in the docker group (deploy/README.md, step 3)." >&2; exit 1; }
 
 # ---- settings: keep what's there, add what was passed -----------------------------------------
@@ -138,6 +144,20 @@ RandomizedDelaySec=30s
 
 [Install]
 WantedBy=timers.target"
+unit nunner-traffic.service "[Unit]
+Description=Count the web traffic sent this month against the limit (deploy/ops/traffic.sh)
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Environment=NUNNER_OPS_CONFIG=$CONFIG
+ExecStart=$REPO/deploy/ops/traffic.sh --loop
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target"
 unit nunner-reboot.service "[Unit]
 Description=Reboot if security updates need it, unless nunner-ops is running
 
@@ -154,6 +174,8 @@ OnCalendar=*-*-* 04:15:00 $TZ_OPS
 WantedBy=timers.target"
 sudo systemctl daemon-reload
 sudo systemctl enable --now nunner-ops.timer nunner-reboot.timer >/dev/null
+sudo systemctl enable nunner-traffic.service >/dev/null
+sudo systemctl restart nunner-traffic.service
 if [ "$WATCH_ON" = on ]; then
   sudo systemctl enable --now nunner-watch.timer >/dev/null
   sudo systemctl restart nunner-watch.timer # picks up a changed WATCH_MINUTES
@@ -189,5 +211,6 @@ echo
 systemctl list-timers --no-pager 'nunner-*'
 echo
 [ "$WATCH_ON" = on ] && echo "Watching main: a merge goes live within about $WATCH_EVERY minutes plus the build (nunner-watch)."
+echo "Counting traffic (nunner-traffic): sudo deploy/ops/traffic.sh --status"
 echo "Installed. Try a run now (takes a few minutes):"
 echo "  sudo systemctl start nunner-ops; cat ~/.local/state/nunner-ops/last-report.txt"

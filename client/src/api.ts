@@ -13,6 +13,7 @@ import type {
 import type { LinkType, WorkItemType } from '#domain/process.ts';
 import type { ApiTokenInfo, ApiTokenScope, AuthAdminView, AuthSettings, AuthStatus, LoginResult } from '#application/contracts/auth.ts';
 import type { GitHubAdminView, GitHubSettings } from '#application/contracts/integrations.ts';
+import type { TrafficView } from '#application/contracts/traffic.ts';
 import { StreamVersion, loadFresh } from './lib/stream';
 import { applyDelta, setDatabase, toast, useStore } from './store';
 
@@ -215,6 +216,12 @@ export const githubApi = {
   get: () => request<GitHubAdminView>('GET', '/integrations/github'),
   update: (patch: Partial<GitHubSettings>) => request<GitHubAdminView>('PUT', '/integrations/github', patch),
   rotateSecret: () => request<{ secret: string; view: GitHubAdminView }>('POST', '/integrations/github/secret'),
+};
+
+export const trafficApi = {
+  get: () => request<TrafficView>('GET', '/traffic'),
+  setLimit: (limitGib: number) => request<TrafficView>('PUT', '/traffic/limit', { limitGib }),
+  lift: () => request<TrafficView>('POST', '/traffic/lift'),
 };
 
 export const tokensApi = {

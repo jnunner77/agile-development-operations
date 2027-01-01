@@ -17,8 +17,13 @@ services:
       TRUST_PROXY: "1"
       SEED: ${SEED:-demo}
       SECURITY_ALLOWLIST: ${SECURITY_ALLOWLIST:-}
+      TRAFFIC_DIR: /traffic
     volumes:
       - boards-data:/data
+      # The monthly traffic limit (deploy/ops/traffic.sh): what it counted, and the settings
+      # administrators change in Boards. Without that script, nothing is ever cut off.
+      - /var/lib/nunner-traffic/state:/traffic/state:ro
+      - /var/lib/nunner-traffic/control:/traffic/control
     expose:
       - "4000"
     # Hardening: read-only filesystem apart from /data and a small /tmp, no Linux
@@ -43,6 +48,7 @@ services:
       DOMAIN: ${DOMAIN:?Set DOMAIN in .env (for example yourteam.duckdns.org)}
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - /var/lib/nunner-traffic/state:/traffic:ro
       - caddy-data:/data
       - caddy-config:/config
     depends_on:

@@ -42,9 +42,11 @@ case "$*" in *"/api/health") [ ! -f "$STUBS/site-down" ] || exit 22 ;; esac
 `);
   program(join(stubs, 'openssl'), '#!/bin/sh\ncat >/dev/null\necho "notAfter=Jan  1 00:00:00 2099 GMT"\n');
   program(join(stubs, 'sleep'), '#!/bin/sh\n');
+  // The server's global IPv6 addresses, none unless a test sets them; never this machine's.
+  program(join(stubs, 'ip'), '#!/bin/sh\ncat "$STUBS/ipv6" 2>/dev/null || true\n');
   const env = {
     PATH: `${stubs}:${process.env['PATH'] ?? ''}`, HOME: home, STUBS: stubs, DOMAIN: 'example.test',
-    MIN_FREE_MB: '0', REFRESH_WEEKDAY: '0', HC_PING_KEY: 'test-key',
+    MIN_FREE_MB: '0', REFRESH_WEEKDAY: '0', HC_PING_KEY: 'test-key', NUNNER_TRAFFIC_DIR: join(home, 'traffic'),
     GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null',
     GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.test',
     GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.test',
@@ -80,7 +82,16 @@ case "$*" in *"/api/health") [ ! -f "$STUBS/site-down" ] || exit 22 ;; esac
     const path = join(stubs, file);
     return existsSync(path) ? readFileSync(path, 'utf8').trim().split('\n') : [];
   };
+  // What deploy/ops/traffic.sh would have published, last counted `minutesAgo`.
+  const traffic = (usedGib: number, over: boolean, minutesAgo = 0) => {
+    mkdirSync(join(home, 'traffic/state'), { recursive: true });
+    const checkedAt = new Date(Date.now() - minutesAgo * 60_000).toISOString().replace(/\.\d+Z$/, 'Z');
+    writeFileSync(join(home, 'traffic/state/usage.json'),
+      `{"month":"2027-01","usedBytes":${usedGib * 1024 ** 3},"limitBytes":${20 * 1024 ** 3},"over":${over},"checkedAt":"${checkedAt}"}\n`);
+  };
   return {
+    traffic,
+    ipv6: (address: string) => { writeFileSync(join(stubs, 'ipv6'), `2: ens4    inet6 ${address} scope global\n`); },
     merge,
     change,
     source,
@@ -294,6 +305,55 @@ describe('deploy/ops/nightly.sh', { skip: process.platform !== 'linux' && 'needs
     assert.equal(vm.docker().filter((line) => line.endsWith('|compose restart caddy')).length, 2);
     // The site answers again with the old file.
     assert.match(vm.run(), /- boards: https:\/\/example\.test answers/);
+  });
+
+  it('updates BC roads as usual past the traffic limit', () => {
+    const vm = server(['agile-development-operations', 'bc-roads']);
+    vm.traffic(21, true);
+    const sha = vm.merge('bc-roads');
+    const out = vm.run('--watch');
+    assert.match(out, /- roads: updated .* healthy/);
+    assert.doesNotMatch(out, /rolled back/);
+    assert.equal(vm.head('bc-roads'), sha);
+  });
+
+  it('keeps /api/health answering on BC roads past the traffic limit', () => {
+    const caddyfile = readFileSync(fileURLToPath(new URL('../../deploy/Caddyfile', import.meta.url)), 'utf8');
+    const roads = caddyfile.slice(caddyfile.indexOf('roads.{$DOMAIN} {'));
+    assert.match(roads, /@trafficOver \{\s+file \{\s+root \/traffic\s+try_files \/over\s+\}\s+not path \/api\/health\s+\}\s+respond @trafficOver .* 503/);
+  });
+
+  it('reports the traffic counted this month', () => {
+    const vm = server(['agile-development-operations']);
+    vm.traffic(3.2, false);
+    const out = vm.run();
+    assert.match(out, /- traffic: 3\.2 of 20 GiB this month\n/);
+    vm.traffic(21, true);
+    assert.match(vm.run(), /- traffic: 21\.0 of 20 GiB this month, only administrators are let in/);
+  });
+
+  it('reports traffic counting that has stopped or was never set up', () => {
+    const vm = server(['agile-development-operations']);
+    assert.match(vm.run(), /NEEDS YOU: traffic: nothing is counted yet; run deploy\/ops\/install\.sh/);
+    vm.traffic(3, false, 11);
+    assert.match(vm.run(), /PROBLEM: traffic: not counted since /);
+  });
+
+  it('asks for you when the server has a public IPv6 address, which is not counted', () => {
+    const vm = server(['agile-development-operations']);
+    const warning = /NEEDS YOU: traffic: this server has a public IPv6 address, .*isn't counted/;
+    vm.traffic(3.2, false);
+    assert.doesNotMatch(vm.run(), /IPv6/);
+    vm.ipv6('fd00:dead:beef::1/64');
+    assert.doesNotMatch(vm.run(), /IPv6/);
+    vm.ipv6('2600:1900:4000:1::1/128');
+    const out = vm.run();
+    assert.match(out, warning);
+    assert.match(out, /- traffic: 3\.2 of 20 GiB this month\n/);
+    vm.traffic(3, false, 11);
+    const stopped = vm.run();
+    assert.match(stopped, warning);
+    assert.match(stopped, /PROBLEM: traffic: not counted since /);
   });
 
   it('leaves BC roads out when it is not on the server', () => {
